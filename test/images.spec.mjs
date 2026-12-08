@@ -1,0 +1,224 @@
+import { test as base, expect, chromium, webkit } from 'playwright/test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import JSZip from 'jszip';
+import { testPng } from './fixtures/image-inputs.mjs';
+
+const main = page => page.locator('main');
+const saved = page => expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
+const file = (name, buffer) => ({ name, buffer, mimeType: 'image/png' });
+const imageTest = base.extend({
+  profile: async ({ browserName }, use, info) => {
+    const path = await mkdtemp(join(tmpdir(), 'phase2-images-'));
+    const isWebKit = browserName === 'webkit';
+    const { baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, launchOptions } = info.project.use;
+    let context;
+    try {
+      context = await (isWebKit ? webkit : chromium).launchPersistentContext(path,
+        { baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, ...launchOptions });
+      await use({ context, page: context.pages()[0], path });
+    } finally {
+      await context?.close();
+      await rm(path, { recursive: true, force: true });
+    }
+  }
+});
+
+async function makeSet(page, completed = false, kind = 'スタンプ') {
+  await page.goto('./');
+  await main(page).getByRole('link', { name: kind + 'を作る' }).click();
+  await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
+  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await page.getByLabel('作品セット名', { exact: true }).fill('検証作品');
+  await page.getByRole('button', { name: '作品セットを作成する' }).click();
+  await expect(main(page).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible();
+  const workUrl = page.url();
+  if (completed) {
+    await main(page).getByRole('link', { name: '設計JSONを取り込む' }).click();
+    const data = await readFile(new URL('./fixtures/' + (kind === 'スタンプ' ? 'sticker-8' : 'emoji-24') + '.json', import.meta.url), 'utf8');
+    await page.getByLabel('設計JSONの貼り付け').fill(data);
+    await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+    await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+    await expect(main(page).getByText('端末に保存しました。', { exact: false })).toBeVisible();
+    await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  }
+  return workUrl;
+}
+
+async function production(page) {
+  await main(page).getByRole('link', { name: '画像制作・画像を取り込む' }).click();
+}
+async function loose(page) {
+  await production(page);
+  await main(page).getByRole('link', { name: 'バラ画像を追加・差し替えする' }).click();
+}
+const numberCard = (page, number) => main(page).locator('.image-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
+
+imageTest('バッチと生成指示、誤った分割、透明セル警告、画像を登録', async ({ profile: { page } }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+  });
+  await makeSet(page, true);
+  await production(page);
+  await page.getByLabel('今回作る個数').selectOption('3');
+  await expect(main(page).getByText('対象番号 — 001、002、003', { exact: true })).toBeVisible();
+  await page.getByLabel('今回作る個数').selectOption('8');
+  await expect(main(page).getByText('対象番号 — 001、002、003、004、005、006、007、008', { exact: true })).toBeVisible();
+  const prompt = page.getByLabel('指示文の全文');
+  await expect(prompt).toHaveValue(/周囲に約10px/);
+  await page.getByRole('button', { name: '指示文をコピーする' }).click();
+  await expect.poll(() => page.evaluate(() => window.copied)).toContain('背景は白');
+  const columns = page.getByLabel('列数');
+  const rows = page.getByLabel('行数');
+  await columns.fill('2');
+  await columns.blur();
+  await rows.fill('4');
+  await rows.blur();
+  await expect(prompt).toHaveValue(/2列×4行/);
+  await page.getByRole('link', { name: 'シート画像を分割して取り込む' }).click();
+  await expect(columns).toHaveValue('2');
+  await expect(rows).toHaveValue('4');
+  const sheet = page.getByLabel('シート画像を選ぶ');
+  await sheet.setInputFiles(file('sheet-4x2.png', testPng({ cols: 4, rows: 2 })));
+  await expect(main(page).getByText('絵が切り出しの境界に触れています。', { exact: false }).first()).toBeVisible();
+  await columns.fill('4');
+  await columns.blur();
+  await rows.fill('2');
+  await rows.blur();
+  await expect(main(page).getByText('分割プレビューを作成しました。警告はありません。')).toBeVisible();
+  await sheet.setInputFiles(file('sheet-transparent-cell-8.png', testPng({ cols: 4, rows: 2, blank: 7 })));
+  await expect(main(page).getByText('分割プレビューを作成しました。警告 — 008')).toBeVisible();
+  await expect(main(page).getByText('元の画像が全面透明です。')).toBeVisible();
+  await page.getByRole('button', { name: 'この配置で画像を登録する' }).click();
+  await expect(main(page).getByText('8件を登録しました。警告 — 008')).toBeVisible();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(main(page).getByText('8件の判定が完了しました。')).toBeVisible();
+  await expect(numberCard(page, '008').getByRole('button', { name: 'OKにする', exact: true })).toBeDisabled();
+  await expect(numberCard(page, '008').getByText('空白の画像はOKにできません。')).toBeVisible();
+});
+
+imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試行・画像ZIP復元', async ({ profile: { page } }) => {
+  const original = testPng();
+  const workUrl = await makeSet(page, false, '絵文字');
+  await loose(page);
+  let picker = page.getByLabel('バラ画像を選ぶ（複数可）');
+  await picker.setInputFiles([file('001.png', original), file('任意名.png', original)]);
+  await expect(page.getByLabel('001.png の割り当て番号')).toHaveValue('001');
+  await expect(page.getByRole('button', { name: '割り当てた画像を登録する' })).toBeDisabled();
+  await page.getByLabel('任意名.png の割り当て番号').selectOption('002');
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await expect(main(page).getByText('2件を登録しました。', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(main(page).getByText('2件の判定が完了しました。')).toBeVisible();
+  await numberCard(page, '001').getByText('判定結果と理由').evaluate(summary => { summary.parentElement.open = true; });
+  await expect(numberCard(page, '001').getByText('重複 — 002 と同じ出力')).toBeVisible();
+  await numberCard(page, '001').getByRole('button', { name: 'OKにする', exact: true }).click();
+  await expect(numberCard(page, '001').getByText('確認状態 — OK')).toBeVisible();
+  await page.goto(workUrl);
+  await loose(page);
+  picker = page.getByLabel('バラ画像を選ぶ（複数可）');
+  await picker.setInputFiles(file('1.png', original));
+  await expect(main(page).getByText('001 の画像を差し替え、未確認に戻します。')).toBeVisible();
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await expect(main(page).getByText('1件を登録しました。', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(main(page).getByText('2件の判定が完了しました。')).toBeVisible();
+  const first = numberCard(page, '001');
+  await expect(first.getByText('確認状態 — 未確認')).toBeVisible();
+  await first.getByText('画像の確認履歴').click();
+  await expect(first.getByText('OK → 未確認・差し替えで未確認に戻した', { exact: false })).toBeVisible();
+  await first.getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(main(page).getByText('倍率 1.00倍', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: '右に移動' }).click();
+  await page.getByRole('button', { name: '倍率を上げる' }).click();
+  await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
+  await expect(main(page).getByText('提出枠 180×180px', { exact: false })).toBeVisible();
+  await page.getByLabel('プレビュー背景').selectOption('black');
+  await expect(main(page).locator('.image-preview')).toHaveClass(/image-black/);
+  await page.getByLabel('表示サイズ').selectOption('small');
+  await expect(main(page).getByAltText('提出用PNGのプレビュー')).toHaveClass('image-small');
+  await main(page).getByText('白背景の透過設定').click();
+  await page.getByLabel('白を消すしきい値（128〜255）').fill('250');
+  await page.getByLabel('白を消すしきい値（128〜255）').blur();
+  await expect(main(page).getByText('提出用PNGのプレビューを更新しました。')).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
+
+  await page.getByRole('link', { name: '設定', exact: true }).click();
+  await page.getByRole('link', { name: '保存診断を開く' }).click();
+  await page.getByRole('button', { name: '画像判定の失敗を再現する' }).click();
+  await expect(main(page).getByText('判定できなかった番号 — 001', { exact: false })).toBeVisible();
+  await expect(first.getByText('判定できません — ', { exact: false })).toBeVisible();
+  await first.getByRole('button', { name: '目視確認へ切り替える' }).click();
+  await first.getByRole('button', { name: '目視で確認した画像をOKにする' }).click();
+  await expect(first.getByText('確認状態 — OK')).toBeVisible();
+  await first.getByRole('button', { name: 'この番号の判定を再試行する' }).click();
+  await expect(main(page).getByText('1件の判定が完了しました。', { exact: true })).toBeVisible();
+  await main(page).getByRole('button', { name: '番号を選ぶモードを開く' }).click();
+  await first.getByLabel('001 を選ぶ').check();
+  await page.getByRole('button', { name: '選んだ画像を要修正にする' }).click();
+  await expect(first.getByText('確認状態 — 要修正')).toBeVisible();
+  await page.getByRole('button', { name: '選んだ画像の作り直し指示を作る' }).click();
+  await expect(page.getByLabel('指示文の全文')).toHaveValue(/001（設計未完成）/);
+  await page.goto(workUrl);
+  const next = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'バックアップZIPを書き出す' }).click();
+  const backup = await readFile(await (await next).path());
+  const zip = await JSZip.loadAsync(backup);
+  const design = JSON.parse(await zip.file('design.json').async('string'));
+  expect(design.schemaVersion).toBe(1);
+  expect(design.images).toHaveLength(2);
+  expect(design.work.designs[0].imageProduction.settings).toMatchObject({ x: 4, scale: 1.05, threshold: 250 });
+  expect(design.work.designs[0].imageReview).toBe('fix');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'backup.zip', buffer: backup, mimeType: 'application/zip' });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.getByRole('link', { name: '画像確認・完成イメージを見る' }).click();
+  await expect(numberCard(page, '001').getByText('確認状態 — 要修正')).toBeVisible();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
+});
+
+imageTest('約17MBの2400px画像を選択・登録し、番号別の判定と提出寸法を確認', async ({ profile: { page, path } }) => {
+  await makeSet(page);
+  await loose(page);
+  const buffer = testPng({ width: 2400, height: 2400, large: true });
+  expect(buffer.byteLength).toBeGreaterThan(17_000_000);
+  const filename = join(path, '001.png');
+  await writeFile(filename, buffer);
+  await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(filename);
+  await expect(main(page).getByText(/1\/1枚目を確認中|1件の読み込みが完了しました/)).toBeVisible();
+  await expect(main(page).getByText('1件の読み込みが完了しました。')).toBeVisible({ timeout: 25000 });
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await expect(main(page).getByText('1件を登録しました。', { exact: false })).toBeVisible({ timeout: 10000 });
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(main(page).getByText('1件の判定が完了しました。')).toBeVisible({ timeout: 25000 });
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(main(page).getByText('提出枠 370×320px', { exact: false })).toBeVisible({ timeout: 25000 });
+  const alpha = await page.getByAltText('提出用PNGのプレビュー').evaluate(async image => {
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const border = context.getImageData(0, 0, canvas.width, 10).data;
+    return [image.naturalWidth, image.naturalHeight, border.every((value, index) => index % 4 !== 3 || !value)];
+  });
+  expect(alpha).toEqual([370, 320, true]);
+});
+
+imageTest('他タブのロック解除で自動再開し、完了メッセージを閉じる', async ({ profile: { page, context } }) => {
+  await makeSet(page);
+  await expect(page.locator('#notice')).toBeVisible();
+  await page.getByRole('button', { name: 'メッセージを閉じる' }).click();
+  await expect(page.locator('#notice')).toBeHidden();
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.getByText('別のタブで制作室が開いています。', { exact: false })).toBeVisible();
+  await expect(second.getByRole('button', { name: 'このタブで開き直す' })).toBeVisible();
+  await page.close();
+  await expect(main(second).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible({ timeout: 4000 });
+});

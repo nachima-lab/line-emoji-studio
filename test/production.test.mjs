@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { inflateSync } from 'node:zlib';
+import JSZip from 'jszip';
+import { createSeries, createWork } from '../site/js/model.mjs';
+import { batchFor, imagePrompt, numberFromFile, registerImageRows, reviseFrame, reviewImage, defaultFrame } from '../site/js/production.mjs';
+import { foreground, placement, sheetCell } from '../site/js/image-pixels.mjs';
+import { encodePNG } from '../site/js/image-png.mjs';
+import { exportBackup, inspectBackup, duplicateBackup } from '../site/js/backup.mjs';
+
+function fixture(type = 'sticker') {
+  const series = createSeries(type, { name: '鳥シリーズ', background: '透明', audience: '友人' });
+  const work = createWork(series, { name: '検証作品', count: type === 'sticker' ? 16 : 24 });
+  work.designs.slice(0, 10).forEach(item => { item.complete = true; item.phrase = '挨拶'; });
+  return { series, work };
+}
+test('バッチは完了番号から最大8件を編成し、同じ配置と種別の余白を指示に含める', () => {
+  for (const [type, margin] of [['sticker', /約10px/], ['emoji', /余白なし寄り/]]) {
+    const { series, work } = fixture(type);
+    work.designs[0].imageId = 'registered';
+    const batch = batchFor(work);
+    assert.deepEqual(batch.numbers, ['002','003','004','005','006','007','008','009']);
+    assert.equal(batchFor(work, 3).numbers.length, 3);
+    const prompt = imagePrompt(series, work, batch.numbers, batch);
+    for (const pattern of [margin, /4列×2行/, /背景は白/, /想定購入者 — 友人/, /008/, /モチーフ/]) assert.match(prompt, pattern);
+  }
+});
+
+test('バラ画像の番号を形式とセット範囲で推定する', () => {
+  const { work } = fixture();
+  for (const name of ['001.png', '01.png', '1.JPG']) assert.equal(numberFromFile(name, work), '001');
+  for (const name of ['未知.png', '025.png', '000.png']) assert.equal(numberFromFile(name, work), '');
+});
+
+test('外部の白だけを透過し、絵の中の白を保持する', () => {
+  const data = new Uint8ClampedArray(7 * 7 * 4).fill(255);
+  for (let y = 2; y <= 4; y++) for (let x = 2; x <= 4; x++) {
+    if (x !== 3 || y !== 3) data[(y * 7 + x) * 4] = 0;
+  }
+  assert.deepEqual(foreground(data, 7, 7, defaultFrame), { x: 2, y: 2, w: 3, h: 3, count: 9 });
+  assert.equal(data[3], 0);
+  assert.equal(data[(3 * 7 + 3) * 4 + 3], 255);
+  assert.equal(foreground(new Uint8ClampedArray(28), 7, 1, defaultFrame), null);
+});
+
+test('セル分割で端数を失わず、スタンプは拡大や移動後も実寸の線から10px内側に収める', () => {
+  assert.deepEqual(sheetCell(401, 201, 4, 2, 7), { x: 300, y: 100, w: 101, h: 101 });
+  const frame = placement('sticker', { w: 700, h: 200 }, { scale: 3, x: 100, y: -500 });
+  assert.equal(frame.width, 370);
+  assert.equal(frame.height, 320);
+  assert.ok(frame.x >= 10 && frame.y >= 10 && frame.x + frame.w <= 360.001 && frame.y + frame.h <= 310.001);
+  assert.equal(placement('emoji', { w: 200, h: 200 }, defaultFrame).width, 180);
+});
+
+test('PNG出力は実寸・RGB+α・96dpiと画素値を保持する', async () => {
+  for (const [width, height] of [[180,180],[370,320]]) {
+    const data = new Uint8ClampedArray(width * height * 4);
+    data.set([10, 20, 30, 255], 0);
+    const png = Buffer.from(await (await encodePNG(data, width, height)).arrayBuffer());
+    assert.equal(png.readUInt32BE(16), width);
+    assert.equal(png.readUInt32BE(20), height);
+    assert.equal(png[25], 6);
+    const density = png.indexOf('pHYs');
+    assert.equal(png.readUInt32BE(density + 4), 3780);
+    const idat = png.indexOf('IDAT');
+    const raw = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+    assert.deepEqual([...raw.slice(0, 6)], [0, 10, 20, 30, 255, 0]);
+  }
+});
+
+test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式への同梱', async () => {
+  const { series, work } = fixture();
+  const blob = new Blob(['original'], { type: 'image/png' });
+  const files = [{ blob, width: 200, height: 100, name: 'sheet.png' }];
+  const crop = { x: 0, y: 0, w: 100, h: 100 };
+  const valid = { blank: false, warnings: [] };
+  const initial = registerImageRows(work, files, ['001','002'].map(number => ({ number, source: 0, crop, result: valid })), 'sheet');
+  assert.equal(initial.images.length, 1);
+  const [first, second] = initial.work.designs;
+  assert.equal(first.imageId, second.imageId);
+  assert.throws(() => reviewImage(first, 'ok', { blank: true }), /空白/);
+  assert.throws(() => reviewImage(first, 'ok', { error: 'failed' }), /再試行/);
+  assert.equal(reviewImage(first, 'ok', { error: 'failed' }, true).imageReview, 'ok');
+  initial.work.designs[0] = reviewImage(first, 'ok', valid);
+  const replacement = registerImageRows(initial.work, files, [{ number: '001', source: 0, crop, result: valid }], 'loose');
+  assert.equal(replacement.images.length, 1);
+  assert.equal(replacement.work.designs[0].imageProduction.reviewHistory.at(-1).from, 'ok');
+  assert.equal(replacement.work.designs[0].imageReview, 'pending');
+  replacement.work.designs[0] = reviseFrame(replacement.work.designs[0], { x: 12, scale: 1.3 });
+  const saved = await exportBackup(JSZip, series, replacement.work, [...initial.images, ...replacement.images]);
+  const restored = duplicateBackup(await inspectBackup(JSZip, saved));
+  const item = restored.works[0].designs[0];
+  assert.equal(restored.works[0].schemaVersion, 1);
+  assert.equal(item.imageProduction.settings.scale, 1.3);
+  assert.equal(item.imageReview, 'pending');
+  assert.equal(await restored.images.find(image => image.id === item.imageId).original.text(), 'original');
+});
+
+test('Phase 1の公開コミットが生成したZIPの参照画像・履歴を維持する', async () => {
+  const data = await readFile(new URL('./fixtures/phase-1-v1.zip', import.meta.url));
+  const old = await inspectBackup(JSZip, new Blob([data]));
+  const restored = duplicateBackup(old);
+  assert.equal(restored.series[0].characterDesign.text, '丸い鳥');
+  assert.equal(restored.works[0].designs[0].history[0].source, 'manual');
+  assert.equal(restored.works[0].designs[0].imageProduction, undefined);
+  assert.equal(restored.series[0].imageIds[0], restored.images[0].id);
+  assert.equal(restored.images[0].original.type, 'image/png');
+});

@@ -71,3 +71,16 @@ summary { cursor: pointer; padding-block: .65rem; font-weight: 650; min-height: 
 dialog { max-width: min(92vw, 45rem); max-height: 86vh; overflow: auto; border: 1px solid var(--line); border-radius: .75rem; }
 dialog img { display: block; max-width: 100%; max-height: 68vh; object-fit: contain; margin-block-start: .5rem; }
 dialog::backdrop { background: #172a26aa; }
+.notice:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.image-layout { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.image-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; }
+.image-grid > .card { margin: 0; }
+.image-grid img, .image-thumb { display: block; max-width: 100%; max-height: 14rem; height: auto; object-fit: contain; }
+.image-checker { background-color: #fff; background-image: conic-gradient(#dedede 25%, #fff 0 50%, #dedede 0 75%, #fff 0); background-size: 20px 20px; }
+.image-preview { display: grid; place-items: center; padding: .25rem; overflow-x: auto; }
+.image-preview img { width: var(--png-width, 180px); height: var(--png-height, 180px); max-width: none; touch-action: none; }
+.image-preview img.image-small { width: calc(var(--png-width, 180px) * .4); height: calc(var(--png-height, 180px) * .4); }
+.image-white { background: #fff; }
+.image-black { background: #111; }
+.image-chat { background: #92afd1; }
+.judgment { overflow-wrap: anywhere; }

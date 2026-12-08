@@ -4,6 +4,11 @@ export const routes = {
   item: (row, number) => routes.work(row) + '/design/' + number,
   import: row => routes.work(row) + '/import',
   export: row => routes.work(row) + '/export',
+  production: row => routes.work(row) + '/production',
+  sheet: row => routes.work(row) + '/sheet',
+  loose: row => routes.work(row) + '/loose',
+  review: row => routes.work(row) + '/review',
+  image: (row, number) => routes.work(row) + '/image/' + number,
   settings: '#/settings', all: '#/works', restore: '#/restore', diagnostics: '#/diagnostics'
 };
 export function readRoute() {
@@ -12,8 +17,8 @@ export function readRoute() {
   const [page, seriesId, workId, subpage, number] = parts;
   if (parts.length > 3) {
     if (['emoji', 'sticker'].includes(page) && seriesId && workId &&
-      ((parts.length === 4 && ['import', 'export'].includes(subpage)) ||
-        (parts.length === 5 && subpage === 'design' && /^\d{3}$/.test(number)))) {
+      ((parts.length === 4 && ['import', 'export', 'production', 'sheet', 'loose', 'review'].includes(subpage)) ||
+        (parts.length === 5 && ['design', 'image'].includes(subpage) && /^\d{3}$/.test(number)))) {
       return { page: subpage, type: page, seriesId, workId, number };
     }
     return { page: 'missing' };

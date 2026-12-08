@@ -1,4 +1,5 @@
 import { seriesFields, kinds, specs, statuses, protagonists, referenceModes, referenceRoles } from './model.mjs';
+import { imageCounts } from './production.mjs';
 import { routes } from './router.mjs';
 import { seriesPaste, designList } from './design-views.mjs';
 import { referenceSettings } from './reference-views.mjs';
@@ -174,9 +175,14 @@ export function workDetail(work, series, commands) {
   const result = errorBox();
   const completed = work.designs.filter(item => item.complete).length;
   const next = work.designs.find(item => !item.complete);
+  const counts = imageCounts(work);
+  const nextLink = next ? link(next.number + ' の設計を編集', routes.item(work, next.number), primary)
+    : counts.registered < work.count ? link('画像制作を開く', routes.production(work), primary)
+      : link('画像確認を開く', routes.review(work), primary);
   return [title(work.name), card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
-    next ? actions(link(next.number + ' の設計を編集', routes.item(work, next.number), primary)) : note('全番号の設計が完成しています。次の工程は画像制作です。'),
+    el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
+    actions(nextLink),
     actions(link('設計JSONを取り込む', routes.import(work)), link('設計JSONを書き出す', routes.export(work)))),
     card(heading('作品のバックアップ'), backupLabel,
       note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使用できません。'),
@@ -194,11 +200,12 @@ export function workDetail(work, series, commands) {
           target.disabled = false;
         }
       }), result, actions(link('バックアップZIPを読み込む', routes.restore))),
-    designList(work),
-    referenceSettings('works', work, commands, series),
     card(heading('制作工程'), el('ol', { class: 'steps' },
-      stages.map(([label, phase]) => el('li', {}, el('strong', {}, label),
-        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : ' — 未実装・Phase ' + phase + ' 対応予定')))))];
+      stages.map(([label, phase]) => el('li', {},
+        label === '画像制作' ? link('画像制作・画像を取り込む', routes.production(work))
+          : label === '画像確認' ? link('画像確認・完成イメージを見る', routes.review(work)) : el('strong', {}, label),
+        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : phase === 2 ? '' : ' — 未実装・Phase ' + phase + ' 対応予定'))))),
+    designList(work), referenceSettings('works', work, commands, series)];
 }
 
 export function restore(commands) {
@@ -242,6 +249,8 @@ export function settings() {
 
 export function diagnostics(snapshot, commands) {
   const result = el('p', { role: 'status' });
+  const details = el('pre', {}, commands.storageDiagnostic() || '記録なし');
+  const work = snapshot.works.find(row => row.designs.some(item => item.imageId));
   return [title('保存診断'), card(
     el('dl', {}, el('dt', {}, '保存先'), el('dd', {}, 'IndexedDB'), el('dt', {}, 'データ形式'), el('dd', {}, 'schemaVersion 1'),
       el('dt', {}, 'シリーズ / 作品 / 画像'), el('dd', {}, snapshot.series.length + ' / ' + snapshot.works.length + ' / ' + snapshot.images.length)),
@@ -251,7 +260,11 @@ export function diagnostics(snapshot, commands) {
       try {
         await commands.testFailure();
         result.textContent = '上部の保存状態に診断結果を表示しました。';
+        details.textContent = commands.storageDiagnostic() || '記録なし';
       } finally { event.target.disabled = false; }
-    }), result,
+    }), result, el('details', {}, el('summary', {}, '保存エラーの詳細'), details),
+    heading('画像判定の診断'),
+    work ? button('画像判定の失敗を再現する', () => commands.simulateImageError(work))
+      : note('作品セットに画像を登録すると、判定失敗を再現できます。'),
     note('データはこのブラウザ内に保存されます。端末やブラウザを変更する場合は、作品ごとのバックアップZIPを使用してください。'))];
 }

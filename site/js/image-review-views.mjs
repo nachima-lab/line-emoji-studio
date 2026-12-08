@@ -1,0 +1,402 @@
+import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor } from './production.mjs';
+import { cropWithin } from './image-pixels.mjs';
+import { routes } from './router.mjs';
+import { promptBox } from './production-views.mjs';
+import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select } from './ui.mjs';
+
+function judgment(result, duplicate = []) {
+  if (!result) return note('画像を判定しています…');
+  if (result.error) return el('p', { class: 'error' }, '判定できません — ' + result.error);
+  return el('ul', { class: 'judgment' },
+    el('li', {}, '形式 — 提出用RGB PNG'),
+    el('li', {}, '透過 — ' + (result.transparent ? '透過あり' : '透過なし')),
+    el('li', {}, '端接触・切れ — ' + (result.edge || result.boundary ? '確認が必要' : '検出なし')),
+    el('li', {}, '重複 — ' + (duplicate.length ? duplicate.join('、') + ' と同じ出力' : '検出なし')),
+    el('li', {}, '全面透明・空白 — ' + (result.blank ? '絵が見当たりません' : '検出なし')),
+    ...result.warnings.map(text => el('li', { class: 'error' }, text)));
+}
+
+const rounded = value => Math.round(value * 100) / 100;
+function saveSettings(commands, work, number, patch, result) {
+  commands.changeFrames(work.id, [number], () => patch);
+  result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
+}
+
+export function imageEditor(work, item, commands, runtime) {
+  const source = commands.getImage(item.imageId);
+  const result = el('p', { role: 'status' });
+  const progress = el('p', { role: 'status' });
+  const box = errorBox();
+  const numbers = el('p', {});
+  const checks = el('div');
+  const image = el('img', { alt: '提出用PNGのプレビュー', draggable: 'false' });
+  const surface = el('div', { class: 'image-preview image-checker' }, image);
+  const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
+  const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, 'real');
+  let sequence = 0;
+  let previewTimer;
+  let preview;
+  let previewUrl;
+  let pixelRatio = 1;
+  const pointers = new Map();
+  let pinch;
+  let persistAssessment = false;
+  const current = () => commands.getWork(work.id).designs.find(row => row.number === item.number);
+  function change(patch) {
+    try {
+      saveSettings(commands, work, item.number, patch, result);
+      persistAssessment = true;
+      preview = null;
+      clearTimeout(previewTimer);
+      void schedule();
+    } catch (error) { message(box, error); }
+  }
+  function adjust(key, delta) {
+    const settings = settingsFor(current());
+    const value = key === 'scale' ? Math.min(3, Math.max(.2, rounded(settings.scale + delta))) : settings[key] + delta;
+    if (value === settings[key]) { result.textContent = '倍率の調整範囲は0.2〜3倍です。'; return; }
+    change({ [key]: value });
+  }
+  async function schedule(immediate = false) {
+    const token = ++sequence;
+    runtime.cancel();
+    progress.textContent = '提出用PNGを更新しています…';
+    message(box);
+    if (!immediate) { previewTimer = setTimeout(() => { if (token === sequence && surface.isConnected) void schedule(true); }, 110); return; }
+    try {
+      if (!source?.original) throw new Error('原画が見つかりません。画像制作から差し替えてください。');
+      const settings = settingsFor(current());
+      const rendered = await runtime.run({ blob: source.original, type: work.type, settings },
+        text => { if (token === sequence) progress.textContent = text; });
+      if (token !== sequence || !surface.isConnected) return;
+      preview = rendered;
+      if (persistAssessment) {
+        commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
+        persistAssessment = false;
+      }
+      if (previewUrl) runtime.release(previewUrl);
+      previewUrl = runtime.url(rendered.png);
+      image.src = previewUrl;
+      const { frame, crop } = rendered;
+      pixelRatio = frame.scale;
+      const sizeNote = frame.width + '×' + frame.height + 'px';
+      numbers.textContent = '倍率 ' + settings.scale.toFixed(2) + '倍・提出上の位置 X ' + rounded(frame.x) + 'px / Y ' + rounded(frame.y)
+        + 'px・サイズ ' + rounded(frame.w) + '×' + rounded(frame.h) + 'px（提出枠 ' + sizeNote + '）'
+        + '・原画切り出し ' + crop.x + ', ' + crop.y + ' / ' + crop.w + '×' + crop.h + 'px';
+      image.style.setProperty('--png-width', frame.width + 'px');
+      image.style.setProperty('--png-height', frame.height + 'px');
+      checks.replaceChildren(judgment(rendered.result));
+      progress.textContent = '提出用PNGのプレビューを更新しました。';
+      if (frame.margin && (settings.scale > 1.16 || Math.abs(settings.x) + Math.abs(settings.y) > 0)) {
+        progress.textContent += ' スタンプは10pxの余白を保つ範囲で調整します。';
+      }
+      if (rendered.result.blank) progress.textContent += ' 空白の画像はOKにできません。';
+      controls();
+    } catch (error) {
+      if (token !== sequence || !surface.isConnected) return;
+      image.removeAttribute('src');
+      checks.replaceChildren(judgment({ error: error.message }));
+      progress.textContent = '';
+      message(box, error);
+      controls();
+    }
+  }
+  options.addEventListener('change', event => { surface.className = 'image-preview image-' + event.target.value; });
+  size.addEventListener('change', event => { image.classList.toggle('image-small', event.target.value === 'small'); });
+  function distance() {
+    const [a, b] = pointers.values();
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  image.addEventListener('pointerdown', event => {
+    if (!preview || pointers.size >= 2) return;
+    image.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2) pinch = Math.max(1, distance());
+  });
+  image.addEventListener('pointermove', event => {
+    if (pinch && pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  });
+  image.addEventListener('pointerup', event => {
+    const start = pointers.get(event.pointerId);
+    if (!start || !preview) return;
+    const settings = settingsFor(current());
+    if (pinch && pointers.size === 2) {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      change({ scale: Math.max(.2, Math.min(3, rounded(settings.scale * distance() / pinch))) });
+    } else if (!pinch) {
+      const ratio = image.clientWidth / preview.frame.width * pixelRatio;
+      change({ x: rounded(settings.x + (event.clientX - start.x) / ratio), y: rounded(settings.y + (event.clientY - start.y) / ratio) });
+    }
+    pointers.clear();
+    pinch = undefined;
+  });
+  image.addEventListener('pointercancel', () => { pointers.clear(); pinch = undefined; });
+  image.addEventListener('wheel', event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    adjust('scale', event.deltaY > 0 ? -.05 : .05);
+  }, { passive: false });
+
+  function cropChange(direction) {
+    const old = preview?.crop ?? settingsFor(current()).crop;
+    const maxW = preview?.width ?? source?.metadata.width;
+    const maxH = preview?.height ?? source?.metadata.height;
+    if (!maxW || !maxH) { result.textContent = '原画を読み込んでから切り出しを変更してください。'; return; }
+    const currentCrop = old ?? cropWithin(null, maxW, maxH);
+    const shifts = { left: [-4, 0], right: [4, 0], up: [0, -4], down: [0, 4], in: [4, 4], out: [-4, -4] };
+    const [dx, dy] = shifts[direction];
+    const resize = direction === 'in' || direction === 'out';
+    const w = resize ? Math.max(1, Math.min(maxW, currentCrop.w - 2 * dx)) : currentCrop.w;
+    const h = resize ? Math.max(1, Math.min(maxH, currentCrop.h - 2 * dy)) : currentCrop.h;
+    const x = Math.min(maxW - w, Math.max(0, currentCrop.x + dx));
+    const y = Math.min(maxH - h, Math.max(0, currentCrop.y + dy));
+    const crop = { x, y, w, h };
+    if (Object.keys(crop).every(key => crop[key] === currentCrop[key])) {
+      result.textContent = '切り出し枠は原画の端に達しています。枠を狭めると移動できます。';
+      return;
+    }
+    change({ crop });
+  }
+  const threshold = el('input', { type: 'number', min: '128', max: '255', inputmode: 'numeric', onchange: event => {
+    const value = event.target.valueAsNumber;
+    if (!Number.isInteger(value) || value < 128 || value > 255) {
+      event.target.value = settingsFor(current()).threshold;
+      message(box, new Error('白を消すしきい値は128〜255の整数を指定してください。'));
+    } else change({ threshold: value });
+  } });
+  threshold.value = settingsFor(item).threshold;
+  const transparent = el('input', { type: 'checkbox', onchange: event => change({ transparent: event.target.checked }) });
+  transparent.checked = settingsFor(item).transparent;
+  const reviewResult = el('div');
+  function controls() {
+    const status = current().imageReview ?? 'pending';
+    reviewResult.replaceChildren(note('確認状態 — ' + (reviewLabels[status] ?? '未確認')),
+      actions(button('この画像をOKにする', () => {
+        try {
+          const assessed = preview?.result;
+          if (!assessed) throw new Error('先にプレビューを確認してください。判定失敗時は画像確認画面で目視確認できます。');
+          commands.recordReviews(work.id, [{ number: item.number, result: assessed }], 'ok');
+          result.textContent = item.number + ' をOKにしました。';
+          controls();
+        } catch (error) { message(box, error); }
+      }), button('この画像を要修正にする', () => {
+        try {
+          commands.recordReviews(work.id, [{ number: item.number, result: preview?.result }], 'fix');
+          result.textContent = item.number + ' を要修正にしました。';
+          controls();
+        } catch (error) { message(box, error); }
+      })));
+  }
+  controls();
+  queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
+  return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
+    card(surface, numbers, options, size, progress, checks, box),
+    card(heading('提出PNGの位置と大きさ'), note('上下左右は原画換算で4pxずつ移動します。画像のドラッグでも移動できます。'),
+      actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
+        ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) => button(label, () => adjust(key, delta)))),
+      result),
+    el('details', {}, el('summary', {}, '原画の切り出し枠を調整'), note('原画内の切り出し枠を4pxずつ動かすか、広げたり狭めたりできます。'),
+      actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
+        .map(([label, direction]) => button(label, () => cropChange(direction)))),
+      button('切り出し枠を取込時に戻す', () => change({ crop: item.imageProduction?.sourceCrop ?? null }))),
+    el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
+      labeled('白背景を透過する', transparent), labeled('白を消すしきい値（128〜255）', threshold),
+      button('透過を初期値でやり直す', () => {
+        transparent.checked = true;
+        threshold.value = defaultFrame.threshold;
+        change({ transparent: true, threshold: defaultFrame.threshold });
+      })),
+    card(heading('画像の確認'), button('提出PNGの判定を再試行する', () => { persistAssessment = true; void schedule(true); }), reviewResult,
+      link('画像確認に戻る', routes.review(work), primary))];
+}
+
+export function reviewView(series, work, commands, runtime, simulation = false) {
+  const result = el('p', { role: 'status' });
+  const progress = el('p', { role: 'status' });
+  const box = errorBox();
+  const counts = el('p', {});
+  const selectionPanel = el('section');
+  const images = el('div', { class: 'image-grid' });
+  const remake = el('div');
+  const records = new Map();
+  const selected = new Set();
+  let selecting = false;
+  let running = false;
+  const workNow = () => commands.getWork(work.id);
+  function updateCounts() {
+    const stats = imageCounts(workNow());
+    counts.textContent = '画像 ' + stats.registered + '/' + work.count + '・OK ' + stats.ok + '/' + work.count;
+  }
+  function duplicates(number, output) {
+    const hash = output?.result?.hash;
+    return hash ? [...records].filter(([key, record]) => key !== number && record.output?.result?.hash === hash).map(([key]) => key) : [];
+  }
+  function withDuplicates(number) {
+    const output = records.get(number)?.output;
+    return output?.result ? { ...output.result, duplicates: duplicates(number, output) } : undefined;
+  }
+  function stateChange(numbers, to, manual = false) {
+    try {
+      commands.recordReviews(work.id, numbers.map(number => ({ number, result: withDuplicates(number) })), to, manual);
+      result.textContent = numbers.length + '件を' + reviewLabels[to] + 'にしました。';
+      message(box);
+      draw();
+    } catch (error) { message(box, error); }
+  }
+  function draw() {
+    updateCounts();
+    images.replaceChildren(...workNow().designs.map(item => {
+      const number = item.number;
+      const state = records.get(number);
+      const output = state?.output;
+      const assessed = output?.result;
+      const input = el('input', { type: 'checkbox', onchange: event => {
+        if (event.target.checked) selected.add(number);
+        else selected.delete(number);
+        drawSelection();
+      } });
+      input.checked = selected.has(number);
+      const source = commands.getImage(item.imageId);
+      const broken = !!assessed?.error;
+      const ok = button('OKにする', () => stateChange([number], 'ok'));
+      ok.disabled = !assessed || broken || assessed.blank;
+      return card(heading(number + (item.phrase ? '　' + item.phrase : '')),
+        note(item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
+        selecting && item.imageId ? labeled(number + ' を選ぶ', input) : null,
+        state?.url ? el('img', { class: 'image-checker image-thumb', alt: number + ' の提出用PNG', src: state.url }) : null,
+        item.imageId ? el('details', broken || assessed?.blank || assessed?.edge || assessed?.boundary ? { open: '' } : {},
+          el('summary', {}, '判定結果と理由'), judgment(assessed, duplicates(number, output))) : null,
+        item.imageId ? actions(link('この画像を調整', routes.image(work, number)), ok,
+          button('要修正にする', () => stateChange([number], 'fix'))) : null,
+        item.imageId && ok.disabled ? note(broken ? '自動判定に失敗しました。再試行または目視確認を選べます。'
+          : assessed?.blank ? '空白の画像はOKにできません。' : '判定後にOKを選べます。') : null,
+        broken ? actions(button('この番号の判定を再試行する', () => scan([number], true)), button('目視確認へ切り替える', () => {
+          const panel = images.querySelector('[data-manual="' + number + '"]');
+          panel.hidden = false;
+          if (source?.original && !panel.querySelector('img')) {
+            panel.prepend(el('img', { class: 'image-thumb image-checker', alt: '目視確認用の原画', src: runtime.url(source.original) }));
+          }
+          result.textContent = number + ' の目視確認を開きました。';
+        })) : null,
+        broken ? el('section', { hidden: '', 'data-manual': number },
+          note('提出用PNGを判定できません。原画を見て確認できた場合だけOKにしてください。'),
+          button('目視で確認した画像をOKにする', () => stateChange([number], 'ok', true))) : null,
+        item.imageProduction?.reviewHistory?.length ? el('details', {}, el('summary', {}, '画像の確認履歴'),
+          el('ul', {}, item.imageProduction.reviewHistory.map(entry => el('li', {},
+            new Date(entry.at).toLocaleString('ja-JP') + ' — ' + (reviewLabels[entry.from] ?? entry.from) + ' → ' + reviewLabels[entry.to] + '・' + entry.reason)))) : null);
+    }));
+    drawSelection();
+  }
+
+  function drawSelection() {
+    selectionPanel.replaceChildren();
+    if (!selecting) return;
+    const marked = [...selected];
+    const enabled = marked.length > 0;
+    const canOK = enabled && marked.every(number => {
+      const assessed = records.get(number)?.output?.result;
+      return assessed && !assessed.error && !assessed.blank;
+    });
+    const inside = button('選んだ画像を少し内側に収める', async () => {
+      try {
+        commands.changeFrames(work.id, marked, item => ({ scale: Math.max(.2, rounded(settingsFor(item).scale * .9)),
+          x: Math.round(settingsFor(item).x * .8), y: Math.round(settingsFor(item).y * .8) }));
+        result.textContent = marked.length + '件を内側に収め、未確認に戻しました。';
+        await scan(marked, true);
+      } catch (error) { message(box, error); }
+    });
+    const ok = button('選んだ画像をOKにする', () => stateChange(marked, 'ok'));
+    const fix = button('選んだ画像を要修正にする', () => stateChange(marked, 'fix'));
+    const prompt = button('選んだ画像の作り直し指示を作る', () => makePrompt(marked));
+    inside.disabled = !enabled || running;
+    ok.disabled = !canOK;
+    fix.disabled = prompt.disabled = !enabled;
+    selectionPanel.append(card(heading('選ぶ'), note(marked.length + '件を選択中。番号のチェック欄でも選べます。'),
+      actions(button('端に触れている画像だけ選ぶ', () => {
+        selected.clear();
+        for (const [number, record] of records) if (record.output?.result?.edge || record.output?.result?.boundary) selected.add(number);
+        result.textContent = selected.size + '件を選びました。';
+        draw();
+      }), button('要修正の画像だけ選ぶ', () => {
+        selected.clear();
+        for (const item of workNow().designs) if (item.imageId && item.imageReview === 'fix') selected.add(item.number);
+        result.textContent = selected.size + '件を選びました。';
+        draw();
+      })),
+      heading('直す'), note(enabled ? '選んだ画像だけに適用します。空白・未判定の画像が含まれる場合は一括OKにできません。'
+        : '一括操作を使うには画像を1件以上選んでください。'), actions(inside, ok, fix),
+      heading('指示を作る'), note('選んだ番号の設計と判定結果を画像生成用の文章にまとめます。'), prompt));
+  }
+
+  function makePrompt(numbers) {
+    if (!numbers.length) { message(box, new Error('作り直す番号がありません。要修正にするか番号を選んでください。')); return; }
+    const observed = workNow();
+    const withResults = { ...observed, designs: observed.designs.map(item =>
+      ({ ...item, imageProduction: { ...item.imageProduction,
+        result: records.get(item.number)?.output?.result ?? item.imageProduction?.result } })) };
+    const batches = [];
+    for (let i = 0; i < numbers.length; i += 8) {
+      const part = numbers.slice(i, i + 8);
+      const cols = Math.min(4, part.length);
+      batches.push(promptBox(imagePrompt(series, withResults, part, { cols, rows: Math.ceil(part.length / cols) }, true),
+        '作り直し指示 — ' + part.join('、')));
+    }
+    remake.replaceChildren(...batches);
+    result.textContent = numbers.length + '件の作り直し指示を表示しました。';
+  }
+
+  async function scan(numbers, persist = false) {
+    if (running) { result.textContent = '進行中の判定が終わってから再試行してください。'; return; }
+    running = true;
+    const failures = [];
+    for (const [index, number] of numbers.entries()) {
+      if (!images.isConnected) return;
+      const item = workNow().designs.find(row => row.number === number);
+      if (!item?.imageId) continue;
+      const prior = records.get(number);
+      if (prior?.url) runtime.release(prior.url);
+      records.delete(number);
+      progress.textContent = index + 1 + '/' + numbers.length + '件を判定中 — ' + number;
+      try {
+        const image = commands.getImage(item.imageId);
+        const blob = simulation ? new Blob(['invalid'], { type: 'image/png' }) : image?.original;
+        simulation = false;
+        if (!blob) throw new Error('画像の参照先に原画が見つかりません。');
+        const output = await runtime.run({ blob, type: work.type, settings: settingsFor(item) },
+          text => { progress.textContent = index + 1 + '/' + numbers.length + '件 ' + number + ' — ' + text; });
+        if (!images.isConnected) return;
+        records.set(number, { output, url: runtime.url(output.png) });
+      } catch (error) {
+        if (!images.isConnected) return;
+        failures.push(number);
+        records.set(number, { output: { result: { error: error.message } } });
+      }
+      draw();
+    }
+    running = false;
+    if (persist) {
+      try { commands.saveImageResults(work.id, numbers.map(number => ({ number, result: withDuplicates(number) }))); }
+      catch (error) { message(box, error); }
+    }
+    progress.textContent = numbers.length + '件の判定が完了しました。' + (failures.length ? '判定できなかった番号 — ' + failures.join('、') : '');
+    draw();
+  }
+
+  const registered = work.designs.filter(item => item.imageId).map(item => item.number);
+  const toggle = button('番号を選ぶモードを開く', event => {
+    selecting = !selecting;
+    event.currentTarget.textContent = selecting ? '番号を選ぶモードを閉じる' : '番号を選ぶモードを開く';
+    result.textContent = selecting ? '一括操作する画像を選んでください。' : '番号の選択を閉じました。';
+    draw();
+  });
+  draw();
+  queueMicrotask(() => { if (images.isConnected && registered.length) void scan(registered); });
+  return [title('画像確認と完成イメージ'), counts,
+    registered.length ? card(note('番号順に提出用PNGを並べています。各番号の判定を見て、調整や確認を進めます。'),
+      actions(toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
+        button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),
+      progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
+      link('画像制作を開く', routes.production(work), primary)),
+    selectionPanel, remake, images,
+    actions(link('画像制作に戻る', routes.production(work)), link('作品セットに戻る', routes.work(work)))];
+}

@@ -119,7 +119,7 @@ test('診断失敗が再読み込み後に残り再試行で保存完了', async
   await page.getByRole('link', { name: '保存診断を開く' }).click();
   await page.getByRole('button', { name: '保存失敗を再現する' }).click();
   await expect(page.locator('#save-status')).toHaveAttribute('data-state', 'failed');
-  await expect(page.locator('#save-text')).toContainText('診断用に書き込みを中断');
+  await expect(page.locator('#save-text')).toContainText('端末への保存に失敗しました。');
   await expect(page.getByRole('link', { name: '作品のバックアップへ' })).toBeVisible();
   await page.reload();
   await expect(page.locator('#save-status')).toHaveAttribute('data-state', 'failed');

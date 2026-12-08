@@ -6,12 +6,18 @@ import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
 import { appendDesignChange, previewDesign, applyDesign } from './design.mjs';
 import { itemEditor, importView, exportView } from './design-views.mjs';
+import { registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
+import { imageProcessor } from './image-client.mjs';
+import { productionView, sheetView, looseView } from './production-views.mjs';
+import { imageEditor, reviewView } from './image-review-views.mjs';
 
 const page = document.querySelector('#page');
 const crumbs = document.querySelector('#breadcrumbs');
 const status = document.querySelector('#save-status');
 const saveText = document.querySelector('#save-text');
 const notice = document.querySelector('#notice');
+const noticeMessage = document.querySelector('#notice-message');
+document.querySelector('#notice-close').addEventListener('click', () => announce(''));
 const retry = document.querySelector('#retry');
 const backupLink = document.querySelector('#backup-link');
 const prefix = 'line-emoji-studio:';
@@ -24,15 +30,15 @@ const journal = {
 let noticeRoute;
 function announce(text, route = location.hash) {
   noticeRoute = route;
-  notice.textContent = text;
+  noticeMessage.textContent = text;
   notice.hidden = !text;
 }
 
-function showSave({ state, lastSaved, failure, journalError }) {
+function showSave({ state, lastSaved, journalError }) {
   status.dataset.state = state;
   const labels = {
     saved: lastSaved ? '保存済み（' + new Date(lastSaved).toLocaleString('ja-JP') + '）' : '未保存の変更はありません',
-    saving: '保存中…', dirty: '保存中…（端末への反映待ち）', failed: '保存失敗 — ' + failure
+    saving: '保存中…', dirty: '保存中…（端末への反映待ち）', failed: '端末への保存に失敗しました。「保存を再試行する」を押してください。改善しない場合は、作品をバックアップしてタブを開き直してください。'
   };
   saveText.textContent = [labels[state], journalError].filter(Boolean).join(' ');
   retry.hidden = state !== 'failed';
@@ -45,6 +51,21 @@ async function start() {
   const tables = Object.fromEntries(Object.entries(snapshot).map(([store, rows]) =>
     [store, new Map(rows.map(row => [row.id, row]))]));
   let busy = false;
+  let activeOperation;
+  let lastStorageError = '';
+  let simulateImageFailure = false;
+  const processor = imageProcessor();
+  const imageUrls = new Set();
+  const runtime = {
+    run: processor.run, cancel: processor.cancel,
+    url(blob) {
+      const url = URL.createObjectURL(blob);
+      imageUrls.add(url);
+      return url;
+    },
+    release(url) { URL.revokeObjectURL(url); imageUrls.delete(url); },
+    clearUrls() { for (const url of imageUrls) runtime.release(url); }
+  };
   const drafts = new Map();
   const unsafeDrafts = new Set();
   const previewUrls = new Set();
@@ -70,6 +91,7 @@ async function start() {
   } catch {}
   const queue = createSaveQueue({ repo, journal, notify: state => {
     saveState = state;
+    if (state.failure) lastStorageError = state.failure;
     journalWarning = state.journalError;
     updateSave();
   }, committedAt: completedAt });
@@ -95,8 +117,13 @@ async function start() {
   async function exclusive(run) {
     requireValue(!busy, '別の保存操作の完了後にもう一度お試しください。');
     busy = true;
-    try { return await run(); }
-    finally { busy = false; }
+    try {
+      activeOperation = run();
+      return await activeOperation;
+    } finally {
+      activeOperation = undefined;
+      busy = false;
+    }
   }
 
   async function commitNow(changes, options) {
@@ -110,7 +137,16 @@ async function start() {
       queue.markCommitted();
     } catch (error) {
       queue.publish();
-      throw error;
+      lastStorageError = error.message || error.name;
+      throw new Error('端末への保存に失敗しました。もう一度操作を試し、改善しない場合は作品をバックアップしてタブを開き直してください。');
+    }
+  }
+
+  function reviseDesigns(workId, transform) {
+    const work = tables.works.get(workId);
+    const designs = work.designs.map(transform);
+    if (designs.some((item, index) => item !== work.designs[index])) {
+      stage('works', { ...work, designs: matchDuplicates(designs), updatedAt: now() });
     }
   }
 
@@ -253,6 +289,40 @@ async function start() {
       }
     },
     getWork: id => tables.works.get(id),
+    getImage: id => tables.images.get(id),
+    saveBatch(id, imageBatch) {
+      const work = tables.works.get(id);
+      if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
+      stage('works', { ...work, imageBatch, updatedAt: now() });
+    },
+    async registerImages(id, sources, assignments, origin, imageBatch) {
+      await exclusive(async () => {
+        const rows = registerImageRows(tables.works.get(id), sources, assignments, origin);
+        await commitNow({ works: [{ ...rows.work, ...(imageBatch ? { imageBatch } : {}) }], images: rows.images });
+      });
+    },
+    changeFrames(id, numbers, changes) {
+      const targets = new Set(numbers);
+      reviseDesigns(id, item => item.imageId && targets.has(item.number) ? reviseFrame(item, changes(item)) : item);
+    },
+    recordReviews(id, entries, status, manual) {
+      const values = new Map(entries.map(entry => [entry.number, entry.result]));
+      reviseDesigns(id, item => values.has(item.number) ? reviewImage(item, status, values.get(item.number), manual) : item);
+    },
+    saveImageResults(id, entries) {
+      const values = new Map(entries.map(entry => [entry.number, entry.result]));
+      reviseDesigns(id, item => {
+        if (!item.imageId || !values.has(item.number)) return item;
+        const result = values.get(item.number);
+        if (JSON.stringify(item.imageProduction?.result) === JSON.stringify(result)) return item;
+        return { ...item, imageProduction: { ...item.imageProduction, result } };
+      });
+    },
+    storageDiagnostic: () => lastStorageError,
+    simulateImageError(work) {
+      simulateImageFailure = true;
+      go(routes.review(work), '最初の登録画像で判定の読み込み失敗を再現します。原画は保持されます。');
+    },
     async download(id) {
       const work = tables.works.get(id);
       const series = tables.series.get(work.seriesId);
@@ -285,6 +355,8 @@ async function start() {
   };
 
   function render() {
+    runtime.cancel();
+    runtime.clearUrls();
     for (const url of previewUrls) URL.revokeObjectURL(url);
     previewUrls.clear();
     if (location.hash !== noticeRoute) announce('');
@@ -314,6 +386,28 @@ async function start() {
       case 'work':
         if (validWork) content = views.workDetail(work, series, commands);
         break;
+      case 'production':
+        if (validWork) content = productionView(series, work, commands);
+        break;
+      case 'sheet':
+        if (validWork) content = sheetView(work, commands, runtime);
+        break;
+      case 'loose':
+        if (validWork) content = looseView(work, commands, runtime);
+        break;
+      case 'review':
+        if (validWork) {
+          content = reviewView(series, work, commands, runtime, simulateImageFailure);
+          simulateImageFailure = false;
+        }
+        break;
+      case 'image': {
+        const item = validWork && work.designs.find(row => row.number === route.number);
+        if (item?.imageId) content = imageEditor(work, item, commands, runtime);
+        if (item && !item.imageId) content = [views.el('h1', {}, '画像が未登録です'),
+          views.el('a', { href: routes.production(work) }, '画像制作を開く')];
+        break;
+      }
       case 'design': {
         const item = validWork && work.designs.find(item => item.number === route.number);
         if (item) content = itemEditor(work, item, commands);
@@ -337,29 +431,47 @@ async function start() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && queue.isPending()) void queue.flush();
   });
-  addEventListener('pagehide', () => { if (queue.isPending()) void queue.flush(); });
   render();
+  return async () => {
+    try { await activeOperation; } catch { /* The operation already reports its failure. */ }
+    return queue.drain();
+  };
 }
 
-function startupError(error) {
-  showSave({ state: 'failed', failure: error.message });
-  retry.hidden = true;
-  backupLink.hidden = true;
-  page.replaceChildren(views.el('p', { role: 'alert' }, error.message),
+function startupError() {
+  saveText.textContent = '端末の保存データを開けませんでした。タブを開き直してください。';
+  status.dataset.state = 'failed';
+  page.replaceChildren(views.el('p', { role: 'alert' }, saveText.textContent),
     views.el('button', { onclick: () => location.reload() }, '制作室を開き直す'));
 }
 
 if (navigator.locks) {
-  let release;
   const lockName = 'line-emoji-studio-editor';
-  addEventListener('pagehide', () => { release?.(); });
+  async function holdLock() {
+    let close;
+    let flush;
+    const closed = new Promise(resolve => { close = resolve; });
+    async function pageHidden() {
+      try { await flush?.(); }
+      finally { close(); }
+    }
+    addEventListener('pagehide', pageHidden, { once: true });
+    try {
+      flush = await start();
+      await closed;
+    } finally {
+      removeEventListener('pagehide', pageHidden);
+    }
+  }
   addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-  navigator.locks.request(lockName, { ifAvailable: true }, async lock => {
-    if (!lock) throw new Error('別のタブで制作室が開いています。先にそのタブを閉じてください。');
-    const closed = new Promise(resolve => { release = resolve; });
-    await start();
-    await closed;
-  }).catch(startupError);
+  navigator.locks.request(lockName, { ifAvailable: true }, lock => lock ? holdLock() : false)
+    .then(acquired => {
+      if (acquired !== false) return;
+      saveText.textContent = '別のタブで開いているため、編集を待っています。';
+      page.replaceChildren(views.el('p', { role: 'alert' }, '別のタブで制作室が開いています。そのタブを閉じると、このタブで自動的に開きます。'),
+        views.el('button', { onclick: () => location.reload() }, 'このタブで開き直す'));
+      return navigator.locks.request(lockName, holdLock);
+    }).catch(startupError);
 } else {
-  start().catch(startupError);
+  start().then(flush => addEventListener('pagehide', flush)).catch(startupError);
 }

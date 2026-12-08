@@ -1,0 +1,96 @@
+import { foreground, cropWithin, sheetCell, placement, scanOutput } from './image-pixels.mjs';
+import { encodePNG } from './image-png.mjs';
+
+function canvas(width, height) {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height);
+  const result = document.createElement('canvas');
+  result.width = width;
+  result.height = height;
+  return result;
+}
+
+async function readImage(blob) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function processImage({ blob, type, settings, layout }, progress = () => {}) {
+  progress('画像を読み込んでいます…');
+  const image = await readImage(blob);
+  try {
+    if (!layout) return { ...await renderCell(image, type, settings), width: image.width, height: image.height };
+    const { cols, rows } = layout;
+    if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
+    const cells = [];
+    for (let i = 0; i < cols * rows; i++) {
+      progress('セル ' + (i + 1) + '/' + (cols * rows) + ' を確認しています…');
+      const crop = sheetCell(image.width, image.height, cols, rows, i);
+      if (typeof document !== 'undefined') await new Promise(resolve => setTimeout(resolve, 0));
+      cells.push({ crop, ...await renderCell(image, type, { ...settings, crop }) });
+    }
+    return { cells, width: image.width, height: image.height };
+  } finally {
+    image.close?.();
+  }
+}
+
+async function renderCell(image, type, settings) {
+  const crop = cropWithin(settings.crop, image.width, image.height);
+  // Cap working raster memory without changing the stored source crop coordinates.
+  const sample = Math.min(1, 2400 / Math.max(crop.w, crop.h));
+  const sw = Math.max(1, Math.round(crop.w * sample)), sh = Math.max(1, Math.round(crop.h * sample));
+  const source = canvas(sw, sh);
+  const context = source.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, sw, sh);
+  const pixels = context.getImageData(0, 0, sw, sh);
+  const originalScan = scanOutput(pixels.data, sw, sh);
+  const bounds = foreground(pixels.data, sw, sh, settings);
+  context.putImageData(pixels, 0, 0);
+  const box = settings.transparent && bounds ? bounds : { x: 0, y: 0, w: sw, h: sh };
+  const frame = placement(type, { w: box.w / sample, h: box.h / sample }, settings);
+  const output = canvas(frame.width, frame.height);
+  const draw = output.getContext('2d', { willReadFrequently: true });
+  draw.imageSmoothingQuality = 'high';
+  draw.save();
+  if (frame.margin) {
+    draw.beginPath();
+    draw.rect(frame.margin, frame.margin, frame.width - 2 * frame.margin, frame.height - 2 * frame.margin);
+    draw.clip();
+  }
+  draw.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
+  draw.restore();
+  let pixelsOut = draw.getImageData(0, 0, frame.width, frame.height);
+  let scan = scanOutput(pixelsOut.data, frame.width, frame.height);
+  const touchesFrame = scan.edge;
+  if (!scan.transparent) {
+    // A fully opaque source may fill an emoji frame even with white removal disabled.
+    draw.clearRect(0, 0, frame.width, 1);
+    draw.clearRect(0, frame.height - 1, frame.width, 1);
+    draw.clearRect(0, 0, 1, frame.height);
+    draw.clearRect(frame.width - 1, 0, 1, frame.height);
+    pixelsOut = draw.getImageData(0, 0, frame.width, frame.height);
+    scan = scanOutput(pixelsOut.data, frame.width, frame.height);
+  }
+  const blank = !bounds || bounds.count < Math.max(3, sw * sh * .0005) || scan.visible < 3;
+  const boundary = !!bounds && (bounds.x === 0 || bounds.y === 0 || bounds.x + bounds.w === sw || bounds.y + bounds.h === sh);
+  const clipped = frame.x < -.01 || frame.y < -.01 || frame.x + frame.w > frame.width + .01 || frame.y + frame.h > frame.height + .01;
+  const warnings = [
+    ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
+    ...(!blank && boundary ? ['絵が切り出しの境界に触れています。位置ずれや切れを確認してください。'] : []),
+    ...(!blank && (clipped || touchesFrame) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
+  ];
+  const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
+  const hash = !blank && globalThis.crypto?.subtle
+    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixelsOut.data)), byte => byte.toString(16).padStart(2, '0')).join('') : null;
+  // Release the large temporary canvas as soon as this cell is done.
+  source.width = source.height = 1;
+  return { png, frame, crop, result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+}
