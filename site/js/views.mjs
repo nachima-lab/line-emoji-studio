@@ -1,4 +1,5 @@
-import { seriesFields, kinds, specs, statuses, protagonists, referenceModes, referenceRoles } from './model.mjs';
+import { consultationBox, consultationPrompt } from './consultation.mjs';
+import { seriesFields, kinds, specs, statuses, protagonists } from './model.mjs';
 import { imageCounts } from './production.mjs';
 import { routes } from './router.mjs';
 import { seriesPaste, designList } from './design-views.mjs';
@@ -6,12 +7,6 @@ import { referenceSettings } from './reference-views.mjs';
 
 import { el, link, button, title, heading, note, card, actions, labeled, errorBox, message, primary, select, formFields } from './ui.mjs';
 export { el } from './ui.mjs';
-function focusLink(label, target, style) {
-  return el('a', { href: '#' + target.id, class: style, onclick: event => {
-    event.preventDefault();
-    target.querySelector('input, textarea').focus();
-  } }, label);
-}
 const normalize = value => value.normalize('NFKC').toLocaleLowerCase().trim();
 const localizedTime = iso => new Date(iso).toLocaleString('ja-JP');
 
@@ -36,9 +31,9 @@ function submitForm(label, children, submit) {
 export function home() {
   return [
     el('section', { class: 'card hero' }, title('LINE絵文字・スタンプ制作室'),
-      el('p', {}, 'シリーズの共通設定をまとめて、作品セットごとの制作を始めましょう。'),
+      el('p', {}, 'シリーズは、画風や世界観が共通する作品セットの集まりです。作品セットはLINEで販売する1作品分のまとまりです。'),
       actions(link('絵文字を作る', routes.series('emoji'), primary), link('スタンプを作る', routes.series('sticker'), 'button'))),
-    card(heading('制作を続ける'), actions(link('作品セット一覧を開く', routes.all), link('バックアップZIPを読み込む', routes.restore)))
+    card(heading('制作を続ける'), actions(link('申請予定を見る', routes.schedule), link('作品セット一覧を開く', routes.all), link('バックアップZIPを読み込む', routes.restore)))
   ];
 }
 
@@ -99,7 +94,7 @@ export function allWorks(rows) {
 
 export function seriesDetail(series, rows, commands, confirmDelete) {
   const pageTitle = title(series.settings.name);
-  const settings = el('section', { class: 'card', id: 'series-settings' }, heading('シリーズ共通設定'));
+  const settings = el('section', { class: 'card', id: 'series-settings' }, heading('シリーズの決めごと（画風・色・文字の扱い）'));
   const fields = el('div', {}, formFields(seriesFields, { ...series.settings, name: series.draftName ?? series.settings.name }, { copy: true }));
   const box = errorBox();
   const updated = el('p', { role: 'status', class: 'muted' });
@@ -112,7 +107,7 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
         pageTitle.textContent = name;
         message(box);
       }
-      updated.textContent = '共通設定を更新しました。保存状態は画面上部で確認できます。';
+      updated.textContent = '決めごとを更新しました。保存状態は画面上部で確認できます。';
     } catch (error) {
       message(box, error);
     }
@@ -126,18 +121,18 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
       pageTitle.textContent = values.name;
       message(box);
     }
-    updated.textContent = '共通設定を更新しました。保存状態は画面上部で確認できます。';
+    updated.textContent = '決めごとを更新しました。保存状態は画面上部で確認できます。';
   }, commands);
-  settings.append(note('入力した変更は端末内に自動保存されます。共通設定を変更しても既存の個別設計は自動では変わりません。'), paste, fields, box, updated);
+  settings.append(note('入力した変更は端末内に自動保存されます。決めごとを変えても、すでに作った各番号の設計は自動では変わりません。'), fields, box, updated);
 
   const counts = Object.fromEntries(specs[series.type].counts.map(count => [count, count + '個']));
   const form = submitForm('作品セットを作成する', [
     labeled('作品セット名', el('input', { name: 'name', 'aria-required': 'true' })),
-    select('設定個数', 'count', counts), select('主役設定', 'protagonist', protagonists),
+    select('設定個数', 'count', counts), select('中心に描くもの', 'protagonist', protagonists),
     note('何を中心に描くかを指定します。'),
-    select('参照シート使用モード', 'referenceMode', { none: '使わない', series: 'シリーズ共通を使う', work: 'セット専用を使う' }),
+    select('どのお手本画像を使うか', 'referenceMode', { none: '使わない', series: 'シリーズ共通を使う', work: 'セット専用を使う' }),
     note('制作で参照する画像を選びます。'),
-    select('参照画像の役割', 'referenceRole', referenceRoles), note('画風またはキャラクターの特徴をそろえます。')
+    select('お手本画像でそろえるもの', 'referenceRole', { style: '画風をそろえる', character: 'キャラクターの見た目をそろえる' }), note('画風またはキャラクターの特徴をそろえます。')
   ], values => commands.addWork(series, { ...values, count: Number(values.count) }));
   form.id = 'new-work';
 
@@ -148,13 +143,39 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
       try { await commands.removeSeries(series); } finally { event.target.disabled = false; }
     }, 'danger'), link('削除を取り消す', routes.detail(series)))) : null;
 
-  return [pageTitle, note(kinds[series.type]), deletion,
-    note('まず共通設定を整えてから、作品セットを作成してください。'),
-    actions(focusLink('共通設定を編集する', settings, primary), focusLink('作品セットを作る', form, '')),
-    settings, referenceSettings('series', series, commands),
-    heading('作品セット一覧'), workList(rows, '作品セットがありません。下のフォームから作成できます。'),
-    heading('新しい作品セット'), form,
+  const consult = (kind, label, contents) => {
+    const prompt = el('div');
+    const panel = el('details', {}, el('summary', {}, label), prompt, contents);
+    panel.addEventListener('toggle', () => {
+      if (panel.open) prompt.replaceChildren(consultationBox(label, consultationPrompt(kind, commands.getSeries(series.id))));
+    });
+    return panel;
+  };
+  const finished = rows.reduce((sum, row) => sum + row.designs.filter(item => item.complete).length, 0);
+  return [pageTitle, note(kinds[series.type] + '・作品セット ' + rows.length + '件・設計済み ' + finished + '個'), deletion,
+    heading('作品セット一覧'), note('作品セットはLINEの販売ページ1つ分のまとまりです。'),
+    note(rows.length ? '作品セットを開いて制作を続けられます。' : 'ChatGPTで相談するか、作品セットを作って始めます。'),
+    workList(rows, '作品セットはまだありません。'),
+    consult('design', 'ChatGPTで相談する', paste),
+    consult('reference', 'お手本画像を相談する', note('画像を作ったら、下の登録欄を開きます。')),
+    el('details', {}, el('summary', {}, '作ったお手本画像を登録する'), referenceSettings('series', series, commands)),
+    el('details', { id: 'create-work' }, el('summary', {}, '作品セットを作る'), form),
+    decisionDetails(settings),
     confirmDelete ? null : link('シリーズの削除を確認する', routes.detail(series) + '?delete', 'danger')];
+}
+
+function decisionDetails(contents) {
+  const summary = el('summary', {}, '決めごとを開く');
+  const panel = el('details', {}, summary, note('直接入力する（予備）'), contents);
+  panel.addEventListener('toggle', () => { summary.textContent = panel.open ? '決めごとを閉じる' : '決めごとを開く'; });
+  return panel;
+}
+
+export function scheduleView(rows) {
+  const ordered = rows.filter(work => work.sales?.plannedDate).sort((a,b) => a.sales.plannedDate.localeCompare(b.sales.plannedDate));
+  return [title('申請予定'), ordered.length ? el('ul', { class: 'stack' }, ordered.map(work =>
+    el('li', {}, link(work.name, routes.work(work)), note(work.sales.plannedDate + '・' + statuses[work.status]))))
+    : note('申請予定はまだありません。作品セットで予定日を選べます。')];
 }
 
 function backupState(work) {
@@ -163,30 +184,46 @@ function backupState(work) {
   return 'バックアップ作成済み';
 }
 
-const stages = [['設計', 1], ['画像制作', 2], ['画像確認', 2], ['提出データ', 3], ['公開情報', 3], ['申請準備', 4]];
 
-export function workDetail(work, series, commands) {
+
+export function workDetail(work, series, commands, guideOpen) {
   const info = [
     ['制作種別', kinds[work.type]], ['設定個数', work.count + '個'],
-    ['制作ステータス', statuses[work.status]], ['設計の進捗', work.designs.filter(item => item.complete).length + ' / ' + work.designs.length + ' 件完成'],
-    ['主役設定', protagonists[work.protagonist]], ['参照シート', referenceModes[work.referenceMode]], ['参照画像の役割', referenceRoles[work.referenceRole]]
+    ['設計の進捗', work.designs.filter(item => item.complete).length + ' / ' + work.designs.length + ' 件完成'],
   ];
   const backupLabel = note(backupState(work) + (work.backupAt ? '（' + localizedTime(work.backupAt) + '）' : ''));
   const result = errorBox();
   const completed = work.designs.filter(item => item.complete).length;
   const next = work.designs.find(item => !item.complete);
   const counts = imageCounts(work);
-  const nextLink = next ? link(next.number + ' の設計を編集', routes.item(work, next.number), primary)
+  const nextLink = next ? link(next.number + ' の設計を編集', routes.item(work, next.number), 'button')
     : counts.registered < work.count ? link('画像制作を開く', routes.production(work), primary)
       : counts.ok < work.count ? link('画像確認を開く', routes.review(work), primary)
         : link('提出準備を開く', routes.submission(work), primary);
-  return [title(work.name), card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
-    el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
+  const state = select('作品の状態', 'status', statuses, work.status);
+  const stateLabel = note('作品の状態 — ' + statuses[work.status]);
+  const date = el('input', { type: 'date', onchange: event => commands.editSchedule(work.id, { plannedDate: event.target.value }) });
+  date.value = work.sales?.plannedDate ?? '';
+  state.addEventListener('change', event => {
+    commands.editSchedule(work.id, { status: event.target.value });
+    stateLabel.textContent = '作品の状態 — ' + statuses[event.target.value];
+  });
+  const flow = card(heading('制作の流れ'), el('ol', { class: 'steps' },
+    ...[['設計をChatGPTで相談する', routes.consult(work)], ['画像制作・画像を取り込む', routes.production(work)],
+      ['画像確認・完成イメージを見る', routes.review(work)], ['提出準備・最終チェックとZIP', routes.submission(work)],
+      ['公開情報・販売情報を編集', routes.publication(work)]].map(([label, href]) => el('li', {}, link(label, href)))));
+  return [title(work.name), guideOpen ? note('お手本画像を登録する欄を開きました。') : null, card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
+    stateLabel, el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
+    note('設計は各番号の作り方（文言・モチーフ・構図など）です。'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
-    actions(nextLink),
-    actions(link('設計JSONを取り込む', routes.import(work)), link('設計JSONを書き出す', routes.export(work)))),
-    card(heading('作品のバックアップ'), backupLabel,
-      note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使用できません。'),
+    actions(link('ChatGPTで相談する', routes.consult(work), next ? primary : 'button'), nextLink)), flow,
+    actions(link('ChatGPTの答えを取り込む', routes.import(work)),
+      link('設計JSONを書き出す', routes.export(work))),
+    el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
+    el('details', guideOpen ? { open: '' } : {}, el('summary', {}, '中心に描くもの・お手本画像（参照シート）'), referenceSettings('works', work, commands, series)),
+    el('details', {}, el('summary', {}, '作品の状態と申請予定日を変更する'), state, labeled('申請予定日', date), link('申請予定を見る', routes.schedule)),
+    el('details', {}, el('summary', {}, '控えの保存'), backupLabel,
+      note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使いません。'),
       button('バックアップZIPを書き出す', async event => {
         const target = event.target;
         target.disabled = true;
@@ -200,15 +237,7 @@ export function workDetail(work, series, commands) {
         } finally {
           target.disabled = false;
         }
-      }), result, actions(link('バックアップZIPを読み込む', routes.restore))),
-    card(heading('制作工程'), el('ol', { class: 'steps' },
-      stages.map(([label, phase]) => el('li', {},
-        label === '画像制作' ? link('画像制作・画像を取り込む', routes.production(work))
-          : label === '画像確認' ? link('画像確認・完成イメージを見る', routes.review(work))
-          : label === '提出データ' ? link('提出準備・最終チェックとZIP', routes.submission(work))
-          : label === '公開情報' ? link('公開情報・販売情報を編集', routes.publication(work)) : el('strong', {}, label),
-        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : phase <= 3 ? '' : ' — 未実装・Phase ' + phase + ' 対応予定'))))),
-    designList(work), referenceSettings('works', work, commands, series)];
+      }), result, actions(link('バックアップZIPを読み込む', routes.restore))),];
 }
 
 export function restore(commands) {

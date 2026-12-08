@@ -153,7 +153,7 @@ export function parseSeriesPaste(text) {
       requireValue(typeof values[key] === 'string', seriesFields[key] + 'は文字列で入力してください。');
       result[key] = values[key];
     }
-    requireValue(Object.keys(result).length, '共通設定13項目のキーが見つかりません。');
+    requireValue(Object.keys(result).length, 'シリーズの決めごとに対応する欄が見つかりません。');
     return result;
   }
   const names = new Map(Object.entries(seriesFields).flatMap(([key, label]) => [[key, key], [label, key]]));

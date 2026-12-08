@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSeries, createWork } from '../site/js/model.mjs';
+import { consultationPrompt } from '../site/js/consultation.mjs';
+import { listingPrompt, readListingJSON, listingPatch, publication, salesText } from '../site/js/submission.mjs';
+
+test('相談の進め方と作品の情報を埋め込み、種別ごとの4言語版を出す', () => {
+  for (const type of ['emoji', 'sticker']) {
+    const series = createSeries(type, { name: '鳥シリーズ', style: '線画' });
+    const work = createWork(series, { name: '試作', count: type === 'emoji' ? 24 : 8 });
+    work.designs[0].phrase = 'おはよう';
+    for (const text of [consultationPrompt('design', series, work), consultationPrompt('reference', series, work), listingPrompt(series, work)]) {
+      for (const term of ['最大5つ', '選択肢', '確認してから', '鳥シリーズ', '試作', 'おはよう']) assert.ok(text.includes(term), term);
+    }
+    const text = listingPrompt(series, work);
+    for (const term of ['日本語・英語・タイ語・繁体字', 'Muse用一括コピー', '実測・照合', '実文字数80以内']) assert.ok(text.includes(term), term);
+    assert.equal(text.includes('テイスト —'), type === 'sticker');
+    assert.match(consultationPrompt('reference', series, work), /画像生成用の文章.*キャラクター基本設計・シリーズの決めごと・お手本画像の使い方/);
+  }
+});
+
+test('公開情報の新旧形式を受け取り、スタンプのカテゴリを販売情報へ出す', () => {
+  const series = createSeries('sticker', { name: '鳥' });
+  const work = createWork(series, { name: '試作', count: 8 });
+  const old = { version: 1, workSetId: work.id, productType: 'sticker', titleJa: '鳥', titleEn: 'Bird' };
+  const extended = { ...old, titleTh: 'นก', titleZhHant: '鳥兒', descriptionJa: '文', descriptionEn: 'Text', descriptionTh: 'คำ', descriptionZhHant: '說明', taste: '挨拶', character: 'トリ' };
+  const previous = { ...publication(work), descriptions: { ja: '保持' } };
+  assert.equal(listingPatch(readListingJSON(JSON.stringify(old), work), previous).descriptions.ja, '保持');
+  const data = readListingJSON(JSON.stringify(extended), work);
+  assert.deepEqual(data, extended);
+  const patch = listingPatch(data, previous);
+  assert.equal(patch.titles.th, 'นก');
+  assert.equal(patch.descriptions.zhHant, '說明');
+  assert.match(salesText({ ...work, publication: patch }), /テイスト — 挨拶\nキャラクター — トリ/);
+  assert.throws(() => readListingJSON(JSON.stringify({ ...extended, workSetId: '別作品' }), work), /一致/);
+  assert.throws(() => readListingJSON(JSON.stringify({ ...extended, character: '未知' }), work), /選択肢/);
+});
+
+test('Phase 4の作品の状態・予定日・4言語・画像選択が従来形式で復元できる', async () => {
+  const { default: JSZip } = await import('jszip');
+  const { readFile } = await import('node:fs/promises');
+  const { inspectBackup, exportBackup, duplicateBackup } = await import('../site/js/backup.mjs');
+  const original = await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url));
+  const { series, work, images } = await inspectBackup(JSZip, new Blob([original]));
+  work.status = 'reviewing';
+  work.sales.plannedDate = '2026-12-20';
+  const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images))).works[0];
+  assert.equal(restored.status, 'reviewing');
+  assert.equal(restored.sales.plannedDate, '2026-12-20');
+  assert.equal(restored.publication.titles.zhHant, '測試貼圖');
+  assert.equal(restored.submission.tab.number, '001');
+});

@@ -4,6 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 
+async function openPanel(page, name) {
+  const panel = page.locator('summary').and(page.getByText(name, { exact: true }));
+  if (name === '決めごとを開く' && await page.getByText('決めごとを閉じる', { exact: true }).isVisible()) return;
+  await panel.waitFor();
+  if (!await panel.evaluate(node => node.parentElement.open)) await panel.click();
+}
+
+
 const saved = page => expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
 const main = page => page.locator('main');
 async function addSeries(page, kind = '絵文字', name = '検証シリーズ') {
@@ -15,6 +23,7 @@ async function addSeries(page, kind = '絵文字', name = '検証シリーズ') 
   await saved(page);
 }
 async function addWork(page, name = '検証作品') {
+  await openPanel(page, '作品セットを作る');
   await page.getByLabel('作品セット名', { exact: true }).fill(name);
   await page.getByRole('button', { name: '作品セットを作成する' }).click();
   await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible();
@@ -43,16 +52,18 @@ test('作成・項目編集・検索・制作工程・戻る進む・削除', as
   await page.getByLabel('シリーズ名で検索').fill('名前');
   await expect(main(page).getByRole('link', { name: '長い名前'.repeat(30) })).toBeVisible();
   await main(page).getByRole('link', { name: '長い名前'.repeat(30) }).click();
-  await page.getByRole('link', { name: '共通設定を編集する' }).click();
+  await openPanel(page, '決めごとを開く');
   await page.getByLabel('想定購入者').fill('一行目\n二行目');
   await page.getByLabel('背景').fill('透明\n追加メモ');
   await saved(page);
   await page.reload();
+  await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('想定購入者')).toHaveValue('一行目\n二行目');
   await expect(page.getByLabel('背景')).toHaveValue('透明\n追加メモ');
+  await openPanel(page, '作品セットを作る');
   await expect(page.getByLabel('設定個数').locator('option')).toHaveText(['8個', '16個', '24個', '32個', '40個']);
   await addWork(page);
-  await expect(main(page).locator('ol li')).toHaveCount(6);
+  await expect(main(page).locator('ol li')).toHaveCount(5);
   await expect(main(page).getByText('0 / 8 件完成')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.goBack();
@@ -81,10 +92,12 @@ test('作成・項目編集・検索・制作工程・戻る進む・削除', as
 
 test('書き出し・ZIPプレビュー・複製復元・不正ZIPの理由表示', async ({ page }) => {
   await addSeries(page);
+  await openPanel(page, '作品セットを作る');
   await expect(page.getByLabel('設定個数').locator('option')).toHaveText(['24個', '32個', '40個']);
   await addWork(page);
   const originalPath = page.url();
   const downloadPromise = page.waitForEvent('download');
+  await openPanel(page, '控えの保存');
   await page.getByRole('button', { name: 'バックアップZIPを書き出す' }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toContain('バックアップ_提出不可');
@@ -139,17 +152,20 @@ test('タブの閉じ直しとブラウザ再起動で保存済みデータを�
     let page = context.pages()[0] ?? await context.newPage();
     await addSeries(page);
     const url = page.url();
+    await openPanel(page, '決めごとを開く');
     await page.getByLabel('その他の共通ルール').fill('ブラウザ再起動の検証');
     await saved(page);
     const reopenedTab = await context.newPage();
     await page.close();
     page = reopenedTab;
     await page.goto(url);
+    await openPanel(page, '決めごとを開く');
     await expect(page.getByLabel('その他の共通ルール')).toHaveValue('ブラウザ再起動の検証');
     await context.close();
     context = await browser.launchPersistentContext(profile, options);
     page = context.pages()[0] ?? await context.newPage();
     await page.goto(url);
+    await openPanel(page, '決めごとを開く');
     await expect(page.getByLabel('その他の共通ルール')).toHaveValue('ブラウザ再起動の検証');
   } finally {
     await context?.close();
@@ -170,19 +186,21 @@ test('入力直後の再読み込みで最新の変更を回復する', async ({
   }).catch(error => {
     if (!String(error).includes('Execution context was destroyed')) throw error;
   });
+  await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('その他の共通ルール')).toHaveValue('貼り付け直後の長文\n'.repeat(80));
   await saved(page);
 });
 
 const readFixture = name => readFile(new URL('./fixtures/' + name, import.meta.url));
 async function downloadBytes(page, name) {
+  if (name === 'バックアップZIPを書き出す') await openPanel(page, '控えの保存');
   const next = page.waitForEvent('download');
   await page.getByRole('button', { name, exact: true }).click();
   const download = await next;
   return { filename: download.suggestedFilename(), bytes: await readFile(await download.path()) };
 }
 async function importJSON(page, json) {
-  await page.getByRole('link', { name: '設計JSONを取り込む' }).click();
+  await page.getByRole('link', { name: 'ChatGPTの答えを取り込む' }).click();
   await page.getByLabel('設計JSONの貼り付け').fill(json);
   await page.getByRole('button', { name: '内容を確認', exact: true }).click();
 }
@@ -216,6 +234,7 @@ for (const [kind, fixture, count] of [['絵文字', 'emoji-24.json', 24], ['ス�
     await page.getByRole('link', { name: '作品セットに戻る' }).click();
     await expect(main(page).getByText('個別設計 ' + count + '/' + count, { exact: true })).toBeVisible();
     await expect(main(page).locator('.design-list .complete')).toHaveCount(count);
+    await openPanel(page, '各番号の設計を開く');
     await main(page).locator('.design-list a').first().click();
     await page.getByText('この番号の変更履歴（日時・変更前後）').click();
     await expect(main(page).getByRole('heading', { name: /JSON取込/ })).toBeVisible();
@@ -239,6 +258,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   });
   await addSeries(page, 'スタンプ');
   const seriesUrl = page.url();
+  await openPanel(page, '決めごとを開く');
   await expect(page.getByRole('button', { name: /をコピー$/ })).toHaveCount(13);
   await page.getByLabel('絵柄', { exact: true }).fill('手描き');
   await page.getByRole('button', { name: '絵柄をコピー' }).click();
@@ -252,6 +272,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   await page.getByLabel('文字なし', { exact: true }).check();
   await expect(page.getByRole('button', { name: '保存を再試行する' })).toBeHidden();
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await openPanel(page, '各番号の設計を開く');
   await expect(main(page).getByText('手動入力', { exact: false })).toBeVisible();
   const incoming = JSON.parse(await readFixture('sticker-8.json'));
   incoming.emojis = incoming.emojis.slice(0, 1);
@@ -272,9 +293,11 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   await page.getByRole('button', { name: 'この内容で一括更新' }).click();
   await expect(main(page).getByText('3項目を保持しました。', { exact: false })).toBeVisible();
   await page.goto(seriesUrl);
+  await openPanel(page, '決めごとを開く');
   await page.getByLabel('色', { exact: true }).fill('別のシリーズ共通色');
   await saved(page);
   await page.goto(workUrl);
+  await openPanel(page, '各番号の設計を開く');
   await main(page).locator('.design-list a').first().click();
   await expect(page.getByLabel('文言', { exact: true })).toHaveValue('手動入力');
   await expect(page.getByLabel('メインカラー')).toHaveValue('#E74C3C');
@@ -283,6 +306,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   await page.getByText('この番号の変更履歴（日時・変更前後）').click();
   await expect(main(page).getByRole('heading', { name: /手動編集/ })).toHaveCount(3);
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await openPanel(page, '各番号の設計を開く');
   await main(page).locator('.design-list a').nth(1).click();
   await expect(page.getByLabel('文言', { exact: true })).toHaveValue('');
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
@@ -322,38 +346,43 @@ const referenceTest = test.extend({
 referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像のZIP互換', async ({ page }) => {
   await page.goto('./');
   await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
-  await main(page).getByText('ChatGPTの出力を13項目へ反映').click();
-  await page.getByLabel('共通設定の貼り付け').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
-  await page.getByRole('button', { name: '共通設定の差分を確認する' }).click();
+  await main(page).getByText('ChatGPTの答えを取り込む').click();
+  await page.getByLabel('相談の答えを貼り付ける').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
+  await page.getByRole('button', { name: '決めごとの変更を確認する' }).click();
   await expect(main(page).getByText('変更後 — 初期設定')).toBeVisible();
-  await page.getByRole('button', { name: '確認した内容を13項目へ反映する' }).click();
+  await page.getByRole('button', { name: '相談で決めた内容を反映する' }).click();
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('初期設定');
-  await main(page).getByText('ChatGPTの出力を13項目へ反映').click();
-  await page.getByLabel('共通設定の貼り付け').fill('{"style":"更新した絵柄"}');
-  await page.getByRole('button', { name: '共通設定の差分を確認する' }).click();
-  await page.getByRole('button', { name: '確認した内容を13項目へ反映する' }).click();
+  await openPanel(page, 'ChatGPTで相談する');
+  await openPanel(page, 'ChatGPTの答えを取り込む');
+  await page.getByLabel('相談の答えを貼り付ける').fill('{"style":"更新した絵柄"}');
+  await page.getByRole('button', { name: '決めごとの変更を確認する' }).click();
+  await page.getByRole('button', { name: '相談で決めた内容を反映する' }).click();
+  await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('更新した絵柄');
   const seriesUrl = page.url();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN47mPzHwAF/AJviMASPQAAAABJRU5ErkJggg==', 'base64');
   const file = name => ({ name, mimeType: 'image/png', buffer: png });
+  await openPanel(page, '作ったお手本画像を登録する');
   await page.getByLabel('キャラクター基本設計').fill('小さな鳥\n赤い羽');
-  await page.getByLabel('シリーズの基本の主役').selectOption('character');
-  await page.getByRole('combobox', { name: '参照画像の役割', exact: true }).first().selectOption('character');
+  await page.getByLabel('シリーズで中心に描くもの').selectOption('character');
+  await page.getByRole('combobox', { name: 'お手本画像でそろえるもの', exact: true }).first().selectOption('character');
   await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('series.png'));
-  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
-  await page.getByRole('button', { name: '参照シートを拡大する' }).click();
+  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
+  await page.getByRole('button', { name: 'お手本画像を拡大する' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: '拡大表示を閉じる' }).click();
   await page.getByLabel('差し替える画像を選ぶ').setInputFiles(file('series-replacement.png'));
-  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
+  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
   await addWork(page);
   const workUrl = page.url();
-  await page.getByLabel('作品セットの主役').selectOption('text');
-  await page.getByLabel('使う参照シート').selectOption('work');
-  await page.getByLabel('参照画像から何をそろえるか').selectOption('character');
+  await openPanel(page, '中心に描くもの・お手本画像（参照シート）');
+  await page.getByLabel('作品セットで中心に描くもの').selectOption('text');
+  await page.getByLabel('使うお手本画像').selectOption('work');
+  await page.getByLabel('お手本画像でそろえるもの').selectOption('character');
   await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('work.png'));
-  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
+  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
   const { bytes } = await downloadBytes(page, 'バックアップZIPを書き出す');
   const zip = await JSZip.loadAsync(bytes);
   const manifest = JSON.parse(await zip.file('design.json').async('string'));
@@ -368,9 +397,10 @@ referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像�
   for (const image of manifest.images) expect(await zip.file(image.originalFile).async('nodebuffer')).toEqual(png);
   for (const url of [workUrl, seriesUrl]) {
     await page.goto(url);
-    await page.getByRole('button', { name: '参照シートの削除を確認する' }).click();
-    await page.getByRole('button', { name: '参照シートを削除する', exact: true }).click();
-    await expect(main(page).getByText('参照シートを削除しました。')).toBeVisible();
+    await openPanel(page, url === workUrl ? '中心に描くもの・お手本画像（参照シート）' : '作ったお手本画像を登録する');
+    await page.getByRole('button', { name: 'お手本画像の削除を確認する' }).click();
+    await page.getByRole('button', { name: 'お手本画像を削除する', exact: true }).click();
+    await expect(main(page).getByText('お手本画像を削除しました。')).toBeVisible();
     await expect(page.getByLabel('登録する画像を選ぶ')).toBeVisible();
   }
 });
@@ -395,6 +425,7 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
   await page.goto('./#/sticker/' + series.id + '/' + work.id);
   await page.reload();
   await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
+  await openPanel(page, '控えの保存');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
   await expect(main(page).getByText('既存データは上書きされません。', { exact: false })).toBeVisible();
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'phase-0-v1.zip', mimeType: 'application/zip', buffer: bytes });

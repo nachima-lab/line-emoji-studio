@@ -1,9 +1,10 @@
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 import { settingsFor } from './production.mjs';
-import { promptBox } from './production-views.mjs';
+import { consultationBox } from './consultation.mjs';
+import { imageProcessor } from './image-client.mjs';
 import { bytesText, publication, languages, textChecks, readListingJSON, listingPrompt, tagSuggestions,
-  submissionKey, listingFilename, salesText, handoffLines, accessoryRequest, submissionCheck } from './submission.mjs';
+  listingPatch, stampCategories, limits, loadTagCategories, withTagDrafts, submissionKey, listingFilename, salesText, handoffLines, accessoryRequest, submissionCheck } from './submission.mjs';
 
 function saveFile(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -54,12 +55,42 @@ export function submissionView(work, commands, runtime) {
     settings.disabled = busy;
     reportArea.replaceChildren();
     if (report) {
-      reportArea.append(note('実行日時 — ' + new Date(report.at).toLocaleString('ja-JP')
-        + (fresh ? '' : '（前回の結果）') + (report.zipBytes === null ? '' : '・ZIP実測 ' + bytesText(report.zipBytes))),
-        el('ul', { class: 'stack' }, report.checks.map(check => el('li', {},
-          el('strong', {}, (check.advisory ? '注意' : check.pass ? '合格' : '未合格') + ' — ' + check.label),
-          ...(check.reasons.length ? check.reasons : ['検査条件を満たしています。']).map(text => note(text))))),
-        el('details', {}, el('summary', {}, '提出PNGの番号と実測値'), metricList(report.images)));
+      const attention = report.checks.filter(check => !check.pass || check.advisory);
+      const passed = report.checks.filter(check => check.pass && !check.advisory);
+      const guidance = {
+        '枚数': ['足りない番号の画像を登録してください。', routes.loose(work)],
+        '重複': ['重なっている番号の画像を差し替えてください。', routes.loose(work)],
+        '全画像OK': ['未確認の画像を確認し、使う画像をOKにしてください。', routes.review(work)],
+        '全面透明・空白': ['絵が見える画像に差し替えてください。', routes.loose(work)],
+        'PNG容量': ['ノイズや細かい模様が多いと大きくなります。画像を差し替えるか、色数を減らした画像を用意してください。', routes.loose(work)],
+        'ZIP容量': ['容量を下げるには、細かい模様や色数を減らした画像に差し替えてください。', routes.loose(work)],
+        '公開情報': ['表示された超過分を減らし、コピーライトを半角英数字で入力してください。', routes.publication(work)],
+        'タブ画像': ['上の画像選択を開き、タブの画像を選んでください。', null],
+        'メイン画像': ['上の画像選択を開き、メインの画像を選んでください。', null]
+      };
+      const near = fresh ? report.images.filter(row => row.metrics?.bytes >= .9 * limits.png && row.metrics.bytes <= limits.png) : [];
+      const zipNear = fresh && report.zipBytes >= .9 * limits[observed.type] && report.zipBytes <= limits[observed.type];
+      reportArea.append(heading(fresh ? (failed.length ? '不合格 ' + failed.length + '件' : '全項目合格') : '前回の結果'),
+        ...attention.map(check => {
+          const [help, href] = guidance[check.label] ?? ['画像を確認して調整するか、差し替えてください。', routes.review(work)];
+          const text = check.reasons.join(' ');
+          const numbers = new Set([...text.matchAll(/(?:^|[^\d])(\d{2,3})(?=\.png|\s|、|$)/g)]
+            .map(match => match[1].padStart(3, '0')));
+          return el('details', { open: '' }, el('summary', {}, (check.advisory ? '注意' : '直すところ') + ' — ' + check.label),
+            ...check.reasons.map(value => note(value.replace(/(\d+)超過/g, '半角換算であと$1文字分減らしてください'))), note(help),
+            actions(href ? link('直す画面を開く', href) : button('画像を選ぶ欄を開く', () => {
+              choicesPanel.open = true;
+              settings.scrollIntoView({ block: 'start' });
+              actionResult.textContent = '提出用の画像を選ぶ欄を開きました。';
+            })),
+            ...observed.designs.filter(item => item.imageId && numbers.has(item.number)).map(item =>
+              link(item.number + ' の画像を調整する', routes.image(work, item.number))),
+            metricList(report.images.filter(row => (row.number && numbers.has(row.number)) || text.includes(row.name))));
+        }), ...near.map(row => note(row.name + ' は上限1MBに近づいています（現在 ' + bytesText(row.metrics.bytes) + '）。')),
+        zipNear ? note('ZIPの容量が上限に近づいています（現在 ' + bytesText(report.zipBytes) + '）。') : null,
+        note('合格した項目 — ' + passed.map(check => check.label).join('、')),
+        el('details', {}, el('summary', {}, 'ZIPに入る画像と大きさ・解像度'),
+          report.zipBytes === null ? null : note('ZIPの容量 ' + bytesText(report.zipBytes)), metricList(report.images)));
     }
   }
   function drawPreviews() {
@@ -83,7 +114,7 @@ export function submissionView(work, commands, runtime) {
     runtime.cancel();
     runtime.clearUrls();
     drawPreviews();
-    actionResult.textContent = '画像選択を保存キューに追加しました。';
+    actionResult.textContent = '選んだ画像は自動保存されます。';
     drawControls();
     void previewAccessories();
   }
@@ -135,6 +166,29 @@ export function submissionView(work, commands, runtime) {
     }
   }
   const registered = work.designs.filter(item => item.imageId);
+  const choicesPanel = el('details', { open: '' }, el('summary', {}, '提出用の画像を選ぶ'), settings);
+  const thumbs = new Map();
+  const thumbnailProcessor = imageProcessor();
+  function thumbnail(item) {
+    const img = el('img', { class: 'choice-thumbnail image-checker', alt: item.number + ' の画像' });
+    if (!thumbs.has(item.number)) thumbs.set(item.number, []);
+    thumbs.get(item.number).push(img);
+    return img;
+  }
+  async function loadThumbnails() {
+    for (const item of registered) {
+      if (!settings.isConnected) return;
+      const source = commands.getImage(item.imageId);
+      if (!source?.original) continue;
+      try {
+        const rendered = await thumbnailProcessor.run({ blob: source.original, type: work.type, settings: settingsFor(item), accessory: [64,64] });
+        if (!settings.isConnected) return;
+        const bytes = new Uint8Array(await rendered.png.arrayBuffer());
+        const url = 'data:image/png;base64,' + btoa(String.fromCharCode(...bytes));
+        for (const img of thumbs.get(item.number)) img.src = url;
+      } catch { for (const img of thumbs.get(item.number)) img.alt = item.number + '・画像を表示できません'; }
+    }
+  }
   const options = { '': '選択してください', ...Object.fromEntries(registered.map(item => [item.number, item.number + ' ' + (item.phrase || '')])) };
   function accessory(key, label, help, size) {
     const preview = el('div', { class: 'submission-accessory' });
@@ -163,8 +217,16 @@ export function submissionView(work, commands, runtime) {
         void previewAccessories();
       }
     });
-    return el('section', {}, heading(label), note(help),
-      control, labeled(label + 'の専用画像を選ぶ', file),
+    const thumbnails = el('details', {}, el('summary', {}, label + 'を画像で選ぶ'),
+      el('div', { class: 'number-grid' }, registered.map(item => el('button', {
+        type: 'button', onclick: () => {
+          control.querySelector('select').value = item.number;
+          changed({ [key]: { number: item.number } });
+        }
+      }, thumbnail(item), el('span', {}, item.number)))));
+    return el('section', {}, heading(label), note(help), thumbnails,
+      key === 'tab' ? note('番号の画像を使わず、タブだけ別の画像にしたいときに選びます。') : null,
+      control, labeled(key === 'tab' ? 'タブ専用の画像ファイルを別に用意する' : 'メイン画像の専用画像を選ぶ', file),
       button('選んだ' + label + 'を解除する', () => {
         control.querySelector('select').value = '';
         changed({ [key]: null });
@@ -180,7 +242,7 @@ export function submissionView(work, commands, runtime) {
       refreshRecommendations();
     } });
     input.checked = recommendations.has(item.number);
-    return labeled(item.number, input);
+    return el('label', {}, thumbnail(item), item.number, input);
   });
   function refreshRecommendations() {
     recommendedNote.textContent = recommendations.size + '/4枚を選択中。' + (recommendations.size === 4 ? '入れ替えるには先に選択を外してください。' : '');
@@ -233,30 +295,31 @@ export function submissionView(work, commands, runtime) {
     saveFile(textBlob(salesText(current())), filename);
     actionResult.textContent = filename + ' を書き出しました。';
   });
-  const list = button('番号・文言・使用場面・タグの一覧を保存する', () => {
+  const list = button('番号・文言・使用場面・タグの一覧を保存する', async () => {
     const filename = listingFilename(current(), '-作品一覧.txt');
-    saveFile(textBlob(handoffLines(current())), filename);
+    saveFile(textBlob(handoffLines(await withTagDrafts(current()))), filename);
     actionResult.textContent = filename + ' を書き出しました。';
   });
-  const bundle = button('受け渡し3点をまとめて保存する', async () => {
+  const bundle = button('申請のお手伝い用に3点をまとめて保存する', async () => {
     try {
       const observed = current();
       const archive = new globalThis.JSZip();
       archive.file(listingFilename(observed, '-LINE提出用.zip'), await candidate.zip.arrayBuffer());
       archive.file(listingFilename(observed, '-販売情報.txt'), salesText(observed));
-      archive.file(listingFilename(observed, '-作品一覧.txt'), handoffLines(observed));
+      archive.file(listingFilename(observed, '-作品一覧.txt'), handoffLines(await withTagDrafts(observed)));
       const filename = listingFilename(observed, '-受け渡し3点.zip');
       saveFile(await archive.generateAsync({ type: 'blob' }), filename);
       actionResult.textContent = filename + ' を書き出しました。';
     } catch { message(box, new Error('受け渡しファイルを作れませんでした。もう一度お試しください。')); }
   });
   drawControls();
-  queueMicrotask(() => { if (status.isConnected) { drawPreviews(); void previewAccessories(); } });
+  queueMicrotask(() => { if (status.isConnected) { drawPreviews(); void previewAccessories(); void loadThumbnails(); } });
   return [title('提出準備'), note('画像を選び、最終チェックを実行して提出用ZIPを保存します。'),
     actions(link('公開情報を編集する', routes.publication(work)), link('番号ごとのタグを設定する', routes.tags(work))),
-    card(heading('提出用の画像を選ぶ'), settings),
+    choicesPanel,
     card(heading('最終チェック'), checkButton, status, box, reportArea),
     card(heading('提出ZIPと受け渡し'), reason, actions(download, bundle),
+      note('提出用ZIP、販売情報、番号とタグの一覧を1つのZIPにまとめます。'),
       note('販売情報と番号一覧は、画像の最終チェック前でも別々に保存できます。'), actions(sale, list), actionResult),
     card(heading('番号×提出PNGの対応一覧'), note('最終チェック後に、ZIPに入るファイル名と画像を確認できます。'), previews),
     actions(link('画像確認に戻る', routes.review(work)), link('作品セットに戻る', routes.work(work)))];
@@ -296,27 +359,42 @@ export function publicationView(series, work, commands) {
     field(label + 'タイトル', 'titles', lang), field(label + '説明文', 'descriptions', lang)));
   const extra = card(heading('販売設定'), field('価格（円）', 'price'), field('クリエイター名', 'creator'),
     field('コピーライト', 'copyright'), note('コピーライトは半角英数字のみ。価格は受け渡し情報に保存します。'));
+  const categoryFields = work.type === 'sticker' ? card(heading('スタンプのカテゴリ'),
+    ...Object.entries(stampCategories).map(([key, choices]) => {
+      const control = select(key === 'taste' ? 'テイスト' : 'キャラクター', key,
+        { '': '選択してください', ...Object.fromEntries(choices.map(value => [value, value])) }, observed().categories?.[key] ?? '');
+      controls.set(key, control.querySelector('select'));
+      control.addEventListener('change', event => commands.editPublication(work.id,
+        { categories: { ...observed().categories, [key]: event.target.value } }));
+      return control;
+    })) : null;
   refresh();
   const json = el('textarea', { rows: '6', spellcheck: 'false' });
   const draftKey = 'listing:' + work.id;
   json.value = commands.getDraft(draftKey);
   json.addEventListener('input', () => commands.setDraft(draftKey, json.value));
-  return [title('公開情報'), promptBox(listingPrompt(series, work), '公開情報の生成指示文'),
-    card(heading('ChatGPTの登録用JSONを取り込む'), note('5項目のJSONで日本語・英語のタイトルを更新します。説明文は下の欄に貼り付けてください。'),
-      labeled('登録用JSON', json), button('日本語・英語タイトルを取り込む', () => {
+  return [title('公開情報'), consultationBox('公開情報の相談文', listingPrompt(series, work)),
+    card(heading('ChatGPTの登録用JSONを取り込む'), note('相談の答えに含まれる文章を貼り付けます。以前のタイトルだけの形式も使えます。'),
+      labeled('登録用JSON', json), button('ChatGPTの答えを取り込む', () => {
         try {
           const data = readListingJSON(json.value, work);
-          commands.editPublication(work.id, { registration: data, titles: { ...observed().titles, ja: data.titleJa, en: data.titleEn } });
-          controls.get('日本語タイトル').value = data.titleJa;
-          controls.get('英語タイトル').value = data.titleEn;
+          const patch = listingPatch(data, observed());
+          commands.editPublication(work.id, patch);
+          for (const [key, label] of Object.entries(languages)) {
+            controls.get(label + 'タイトル').value = patch.titles[key] ?? '';
+            controls.get(label + '説明文').value = patch.descriptions[key] ?? '';
+          }
+          for (const key of Object.keys(stampCategories)) if (controls.has(key)) controls.get(key).value = patch.categories[key] ?? '';
           commands.setDraft(draftKey, '');
           json.value = '';
           refresh();
           message(box);
-          result.textContent = '日本語・英語タイトルを反映しました。';
+          result.textContent = Object.keys(data).some(key => key.startsWith('description'))
+            ? 'タイトル・説明文と、答えに含まれるカテゴリを反映しました。'
+            : '答えに含まれるタイトルとカテゴリを反映しました。';
         } catch (error) { message(box, error); }
       }, 'primary'), result, box),
-    ...fields, extra, actions(link('提出準備に戻る', routes.submission(work)))];
+    heading('直接入力する（予備）'), ...fields, extra, categoryFields, actions(link('提出準備に戻る', routes.submission(work)))];
 }
 
 export function tagsView(work, commands) {
@@ -331,7 +409,7 @@ export function tagsView(work, commands) {
   function draw() {
     const item = commands.getWork(work.id).designs.find(row => row.number === number.querySelector('select').value);
     if (!categories || !item) return;
-    const tags = new Set(item.tags ?? []);
+    const tags = new Set(item.tags ?? tagSuggestions(item, categories).slice(0, 9));
     function update(tag, checked) {
       if (checked && tags.size >= 9) {
         message(box, new Error('タグは9個までです。入れ替えるには先に選択を外してください。'));
@@ -351,32 +429,45 @@ export function tagsView(work, commands) {
         return labeled(tag, input);
       }));
     }
-    const suggestions = tagSuggestions(item, categories);
+    const suggestions = tagSuggestions(item, categories).filter(tag => !tags.has(tag));
     const selector = select('タグカテゴリ', 'category', Object.fromEntries(categories.map((category, i) => [i, category.name])), categoryIndex);
     selector.addEventListener('change', event => { categoryIndex = event.target.value; draw(); });
     const search = el('input', { type: 'search', onchange: event => { query = event.target.value; draw(); } });
     search.value = query;
+    const categoryOpen = container.querySelector('details')?.open;
     const category = categories[Number(categoryIndex)];
-    const visible = [...new Set(category.tags)].filter(tag => tag.includes(query));
-    container.replaceChildren(note('文言 — ' + (item.phrase || '未入力') + '｜使用場面 — ' + (item.usageScene || '未入力')),
+    const visible = [...new Set(category.tags)].filter(tag => !tags.has(tag) && tag.includes(query));
+    container.replaceChildren(note('候補のもと：文言「' + (item.phrase || '未入力') + '」／場面「' + (item.usageScene || '未入力') + '」'),
       heading('選択中 ' + tags.size + '/9'), tagList([...tags]),
       heading('文言と使用場面からの候補'), suggestions.length ? tagList(suggestions) : note('一致する候補がありません。カテゴリから探せます。'),
-      heading('カテゴリから探す'), selector, labeled('カテゴリ内のタグを検索', search),
-      visible.length ? tagList(visible) : note('一致するタグがありません。'));
+      button('この番号の下書きを保存する', () => {
+        commands.saveTags(work.id, item.number, [...tags]);
+        result.textContent = item.number + ' のタグを保存しました。';
+      }),
+      el('details', categoryOpen ? { open: '' } : {}, el('summary', {}, 'カテゴリから探す'), selector, labeled('カテゴリ内のタグを検索', search),
+        visible.length ? tagList(visible) : note('一致するタグがありません。')));
   }
   number.addEventListener('change', draw);
   async function load() {
     container.replaceChildren(note('公式タグ一覧を読み込んでいます…'));
     try {
-      const response = await fetch(new URL('../line_emoji_tag_master.json', import.meta.url));
-      if (!response.ok) throw new Error();
-      categories = (await response.json()).categories;
+      categories = await loadTagCategories();
       draw();
     } catch {
       container.replaceChildren(note('タグ一覧を読み込めませんでした。'), button('タグ一覧を再読み込みする', load));
     }
   }
   void load();
-  return [title('タグ設定'), note('見た目より、文言と使う場面に合う公式タグを選びます。各番号9個までです。'),
+  return [title('タグ設定'), note('申請のお手伝いに渡す下書きです。確認しなくてもお手伝いは進みます。自分で申請する場合は、入力の下準備に使えます。各番号9個までです。'),
+    button('候補を計算して全番号に使う', () => {
+      if (!categories) { result.textContent = 'タグ一覧の読み込みを待ってください。'; return; }
+      if (!window.confirm('各番号の文言と使用場面から候補を計算し、今のタグを置き換えますか？')) {
+        result.textContent = '今のタグを残しました。'; return;
+      }
+      const drafts = new Map(commands.getWork(work.id).designs.map(item => [item.number, tagSuggestions(item, categories).slice(0, 9)]));
+      commands.applyTagDrafts(work.id, drafts);
+      result.textContent = '全番号のタグを更新しました。';
+      draw();
+    }),
     number, result, box, container, actions(link('提出準備に戻る', routes.submission(work)))];
 }

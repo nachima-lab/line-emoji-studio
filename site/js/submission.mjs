@@ -1,3 +1,4 @@
+import { consultationRules, contextText } from './consultation.mjs';
 import { defaultFrame, settingsFor } from './production.mjs';
 import { requireValue } from './model.mjs';
 
@@ -24,6 +25,22 @@ export function textChecks(info) {
   });
 }
 
+export const stampCategories = {
+  taste: 'カワイイ・キュート／ラブリー／カッコいい／ほんわか・癒し／方言・スラング／シュール／面白い・ネタ／挨拶／敬語・丁寧／季節・行事／吹き出し'.split('／'),
+  character: '男性キャラ／女性キャラ／家族・カップル／ネコ／ウサギ／イヌ／クマ／トリ／パンダ／アザラシ／食べ物／名前・名字／その他'.split('／')
+};
+const listingFields = { titleTh: ['titles','th'], titleZhHant: ['titles','zhHant'],
+  descriptionJa: ['descriptions','ja'], descriptionEn: ['descriptions','en'],
+  descriptionTh: ['descriptions','th'], descriptionZhHant: ['descriptions','zhHant'] };
+
+export function listingPatch(data, current) {
+  const patch = { registration: data, titles: { ...current.titles, ja: data.titleJa, en: data.titleEn },
+    descriptions: { ...current.descriptions }, categories: { ...current.categories } };
+  for (const [key, [group, lang]] of Object.entries(listingFields)) if (Object.hasOwn(data, key)) patch[group][lang] = data[key];
+  for (const key of Object.keys(stampCategories)) if (Object.hasOwn(data, key)) patch.categories[key] = data[key];
+  return patch;
+}
+
 export function readListingJSON(text, work) {
   let data;
   try { data = JSON.parse(text); }
@@ -34,17 +51,33 @@ export function readListingJSON(text, work) {
     '作品ID・種別・バージョンが一致しません。この作品の指示文から作成したJSONを貼り付けてください。');
   requireValue(typeof data.titleJa === 'string' && data.titleJa.trim() && typeof data.titleEn === 'string' && data.titleEn.trim(),
     '日本語・英語のタイトルを入力してください。');
+  for (const key of Object.keys(listingFields)) {
+    if (!Object.hasOwn(data, key)) continue;
+    requireValue(typeof data[key] === 'string', key + ' は文章で入力してください。');
+    keys.push(key);
+  }
+  if (work.type === 'sticker') for (const [key, choices] of Object.entries(stampCategories)) {
+    if (!Object.hasOwn(data, key)) continue;
+    requireValue(choices.includes(data[key]), 'スタンプのカテゴリは指定された選択肢から選んでください。');
+    keys.push(key);
+  }
   return Object.fromEntries(keys.map(key => [key, data[key]]));
 }
 
 export function listingPrompt(series, work) {
-  return ['LINE Creators Market向けの英語・日本語のタイトルと説明文を作成してください。',
-    '半角1・全角2で数え、各タイトル40以下、説明文160以下とし、各案の実測値を添えてください。',
-    '作品名 — ' + work.name, 'シリーズ — ' + series.settings.name, '想定購入者 — ' + series.settings.audience,
-    '使用場面 — ' + series.settings.usageScene,
-    ...work.designs.map(item => item.number + '｜' + item.phrase + '｜' + item.usageScene),
-    '最後に登録用JSONを次の5項目だけで出力してください。ID・種別は変更しないでください。',
-    JSON.stringify({ version: 1, workSetId: work.id, productType: work.type, titleEn: '英語タイトル', titleJa: '日本語タイトル' }, null, 2)].join('\n');
+  const list = [work.name, '設定個数 ' + work.count, '一覧件数 ' + work.designs.length,
+    ...work.designs.map(item => item.number + '｜' + item.phrase + '｜' + item.usageScene)].join('\n');
+  const stamp = work.type === 'sticker';
+  const example = { version: 1, workSetId: work.id, productType: work.type, titleEn: '', titleJa: '',
+    ...Object.fromEntries(Object.keys(listingFields).map(key => [key, ''])),
+    ...(stamp ? { taste: '', character: '' } : {}) };
+  return [consultationRules, contextText(series, work),
+    'LINEストア用に日本語・英語・タイ語・繁体字のタイトルと説明文を各1つ作り、8項目を個別にコピーできる形で示してください。',
+    '半角1・全角2で出力前に実測・照合し、タイトル40以内、説明文160以内。日本語説明文は実文字数80以内も併記し、超過時は修正してください。',
+    ...(stamp ? ['テイストとキャラクターのカテゴリを選択肢から1つずつ選び、理由も示してください。',
+      'テイスト — ' + stampCategories.taste.join('／'), 'キャラクター — ' + stampCategories.character.join('／')] : []),
+    '続けて「Muse用一括コピー」を作り、4言語の販売情報と次の一覧を一字一句そのまま収録してください。', list,
+    '最後に登録用JSONを以下のキーで出力してください。ID・種別・バージョンは変更しないでください。', JSON.stringify(example, null, 2)].join('\n');
 }
 
 const oneLine = value => String(value ?? '').replace(/[\r\n]+/g, ' ');
@@ -58,6 +91,7 @@ export function salesText(work) {
   return [work.name, ...Object.entries(languages).flatMap(([key, label]) => [
     label + 'タイトル — ' + (data.titles[key] ?? ''), label + '説明文 — ' + (data.descriptions[key] ?? '')
   ]), '価格 — ¥' + data.price, 'クリエイター名 — ' + data.creator, 'コピーライト — ' + data.copyright,
+    ...(work.type === 'sticker' ? ['テイスト — ' + (data.categories?.taste ?? ''), 'キャラクター — ' + (data.categories?.character ?? '')] : []),
     'おすすめ — ' + ((work.submission?.recommended ?? []).join('、') || '未選択')].join('\n');
 }
 
@@ -213,4 +247,24 @@ export async function submissionCheck(work, getImage, run, JSZip, progress, acti
   if (zipError) checks.find(row => row.label === 'ZIP容量').reasons = [zipError];
   return { zip, records, report: { key: submissionKey(work), at: new Date().toISOString(), zipBytes, checks,
     images: records.map(row => ({ name: row.name, number: row.item?.number, metrics: row.metrics, error: row.error })) } };
+}
+
+let tagMaster;
+export function loadTagCategories() {
+  tagMaster ??= fetch(new URL('../line_emoji_tag_master.json', import.meta.url)).then(response => {
+    requireValue(response.ok, 'タグ一覧を読み込めませんでした。');
+    return response.json();
+  }).then(master => master.categories).catch(error => {
+    tagMaster = undefined;
+    throw error;
+  });
+  return tagMaster;
+}
+
+export async function withTagDrafts(work) {
+  if (work.designs.every(item => Array.isArray(item.tags))) return work;
+  const categories = await loadTagCategories().catch(() => null);
+  if (!categories) return work;
+  return { ...work, designs: work.designs.map(item => Array.isArray(item.tags) ? item
+    : { ...item, tags: tagSuggestions(item, categories).slice(0, 9) }) };
 }

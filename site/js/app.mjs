@@ -1,3 +1,4 @@
+import { consultationBox, consultationPrompt } from './consultation.mjs';
 import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
 import { openDatabase, repository } from './db.mjs';
 import { createSaveQueue } from './save.mjs';
@@ -11,7 +12,7 @@ import { imageProcessor } from './image-client.mjs';
 import { productionView, sheetView, looseView } from './production-views.mjs';
 import { imageEditor, reviewView } from './image-review-views.mjs';
 
-import { publication, submissionKey } from './submission.mjs';
+import { publication, submissionKey, withTagDrafts } from './submission.mjs';
 import { submissionView, publicationView, tagsView } from './submission-views.mjs';
 
 const page = document.querySelector('#page');
@@ -273,7 +274,7 @@ async function start() {
     },
     async addWork(series, values) {
       series = tables.series.get(series.id);
-      requireValue(series.draftName === undefined && series.settings.name.trim(), 'シリーズ共通設定でシリーズ名を入力してください。');
+      requireValue(series.draftName === undefined && series.settings.name.trim(), 'シリーズの決めごとでシリーズ名を入力してください。');
       const row = createWork(series, values);
       stage('works', row);
       const saved = await queue.flush();
@@ -292,6 +293,7 @@ async function start() {
         announce('シリーズを削除できませんでした。' + error.message);
       }
     },
+    getSeries: id => tables.series.get(id),
     getWork: id => tables.works.get(id),
     getImage: id => tables.images.get(id),
     editSubmission(id, patch) {
@@ -343,6 +345,14 @@ async function start() {
     editPublication(id, patch) {
       const work = tables.works.get(id);
       stage('works', { ...work, updatedAt: now(), publication: { ...publication(work), ...patch } });
+    },
+    editSchedule(id, patch) {
+      const work = tables.works.get(id);
+      const { status = work.status, plannedDate = work.sales.plannedDate } = patch;
+      stage('works', { ...work, status, sales: { ...work.sales, plannedDate }, updatedAt: now() });
+    },
+    applyTagDrafts(id, drafts) {
+      reviseDesigns(id, item => ({ ...item, tags: drafts.get(item.number) }));
     },
     saveTags(id, number, tags) {
       requireValue(tags.length <= 9, 'タグは9個までです。');
@@ -396,7 +406,7 @@ async function start() {
       const work = tables.works.get(id);
       const series = tables.series.get(work.seriesId);
       const { draftName, ...committedSeries } = series;
-      const archive = await exportBackup(globalThis.JSZip, committedSeries, work, [...tables.images.values()]);
+      const archive = await exportBackup(globalThis.JSZip, committedSeries, await withTagDrafts(work), [...tables.images.values()]);
       const url = URL.createObjectURL(archive);
       const anchor = views.el('a', { href: url, download: 'LINE制作室_バックアップ_提出不可_' + now().slice(0, 10) + '_' + id.slice(0, 8) + '.zip' });
       document.body.append(anchor);
@@ -443,6 +453,20 @@ async function start() {
 
     let content;
     switch (route.page) {
+      case 'schedule': content = views.scheduleView(works); break;
+      case 'consult':
+        if (validWork) content = [
+          views.el('h1', {}, 'ChatGPTで相談する'),
+          consultationBox('設計を相談する', consultationPrompt('design', series, work)),
+          views.el('a', { href: routes.import(work) }, 'ChatGPTの答えを取り込む'),
+          views.el('details', {}, views.el('summary', {}, 'お手本画像を相談する'),
+            consultationBox('お手本画像の相談文', consultationPrompt('reference', series, work)),
+            views.el('a', { href: routes.work(work) + '?guide' }, '作ったお手本画像を登録する')),
+          views.el('p', {}, '直接入力する（予備）は作品セットの「各番号の設計」から開けます。'),
+          views.el('a', { href: routes.export(work) }, '現在の設計をファイルにまとめる'),
+          views.el('a', { href: routes.work(work) }, '作品セットに戻る')
+        ];
+        break;
       case 'home': content = views.home(); break;
       case 'works': content = views.allWorks(works); break;
       case 'restore': content = views.restore(commands); break;
@@ -453,7 +477,7 @@ async function start() {
         if (series?.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete);
         break;
       case 'work':
-        if (validWork) content = views.workDetail(work, series, commands);
+        if (validWork) content = views.workDetail(work, series, commands, location.hash.endsWith('?guide'));
         break;
       case 'submission':
         if (validWork) content = submissionView(work, commands, runtime);

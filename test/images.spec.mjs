@@ -5,6 +5,14 @@ import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
 import { testPng } from './fixtures/image-inputs.mjs';
 
+async function openPanel(page, name) {
+  const panel = page.locator('summary').and(page.getByText(name, { exact: true }));
+  if (name === '決めごとを開く' && await page.getByText('決めごとを閉じる', { exact: true }).isVisible()) return;
+  await panel.waitFor();
+  if (!await panel.evaluate(node => node.parentElement.open)) await panel.click();
+}
+
+
 const main = page => page.locator('main');
 const saved = page => expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
 const file = (name, buffer) => ({ name, buffer, mimeType: 'image/png' });
@@ -30,12 +38,13 @@ async function makeSet(page, completed = false, kind = 'スタンプ') {
   await main(page).getByRole('link', { name: kind + 'を作る' }).click();
   await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await openPanel(page, '作品セットを作る');
   await page.getByLabel('作品セット名', { exact: true }).fill('検証作品');
   await page.getByRole('button', { name: '作品セットを作成する' }).click();
   await expect(main(page).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible();
   const workUrl = page.url();
   if (completed) {
-    await main(page).getByRole('link', { name: '設計JSONを取り込む' }).click();
+    await main(page).getByRole('link', { name: 'ChatGPTの答えを取り込む' }).click();
     const data = await readFile(new URL('./fixtures/' + (kind === 'スタンプ' ? 'sticker-8' : 'emoji-24') + '.json', import.meta.url), 'utf8');
     await page.getByLabel('設計JSONの貼り付け').fill(data);
     await page.getByRole('button', { name: '内容を確認', exact: true }).click();
@@ -164,6 +173,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await expect(page.getByLabel('指示文の全文')).toHaveValue(/001（設計未完成）/);
   await page.goto(workUrl);
   const next = page.waitForEvent('download');
+  await openPanel(page, '控えの保存');
   await page.getByRole('button', { name: 'バックアップZIPを書き出す' }).click();
   const backup = await readFile(await (await next).path());
   const zip = await JSZip.loadAsync(backup);

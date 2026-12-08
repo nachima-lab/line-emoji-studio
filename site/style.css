@@ -90,3 +90,6 @@ dialog::backdrop { background: #172a26aa; }
 .tag-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .25rem .75rem; }
 .tag-list label { font-weight: 500; overflow-wrap: anywhere; margin: 0; }
 .tag-list input { flex-shrink: 0; }
+.choice-thumbnail { display: block; width: 48px; height: 48px; object-fit: contain; }
+.number-grid label:has(.choice-thumbnail) { display: grid; justify-items: center; }
+.number-grid button:has(.choice-thumbnail) { display: grid; justify-items: center; }

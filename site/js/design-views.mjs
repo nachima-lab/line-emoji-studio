@@ -29,10 +29,10 @@ export function seriesPaste(key, getValues, apply, commands) {
   const result = el('p', { role: 'status' });
   const preview = el('div');
   bindDraft(field, key, commands, () => preview.replaceChildren());
-  return el('details', {}, el('summary', {}, 'ChatGPTの出力を13項目へ反映'),
+  return el('details', {}, el('summary', {}, 'ChatGPTの答えを取り込む'),
     note('JSON、または「シリーズ名：名前」のように欄名を付けたテキストを貼り付けます。含まれる欄だけを反映できます。'),
-    labeled('共通設定の貼り付け', field),
-    button('共通設定の差分を確認する', () => {
+    labeled('相談の答えを貼り付ける', field),
+    button('決めごとの変更を確認する', () => {
       preview.replaceChildren();
       message(box);
       result.textContent = '';
@@ -41,9 +41,9 @@ export function seriesPaste(key, getValues, apply, commands) {
         const before = getValues();
         if (Object.hasOwn(proposed, 'name') && !proposed.name.trim()) throw new Error('シリーズ名を入力してください。');
         const diff = differences(before, proposed);
-        if (!diff.length) { result.textContent = '共通設定に変更はありません。'; return; }
+        if (!diff.length) { result.textContent = '決めごとに変更はありません。'; return; }
         preview.append(el('ul', { class: 'stack' }, diff.map(change => changeItem(change, seriesFields))),
-          button('確認した内容を13項目へ反映する', () => {
+          button('相談で決めた内容を反映する', () => {
             try {
               if (diff.some(({key}) => getValues()[key] !== before[key])) {
                 throw new Error('確認後に入力が変わりました。差分をもう一度確認してください。');
@@ -133,7 +133,7 @@ export function importView(work, commands) {
         if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
         if (plan.setChanges.length) keeps.add('set:name');
         const seriesChoices = plan.seriesChanges.length
-          ? card(heading('シリーズ共通設定の差分'), note('ここで反映した共通設定はシリーズ全体に適用されます。'),
+          ? card(heading('シリーズの決めごとの差分'), note('ここで反映した決めごとはシリーズ全体に適用されます。'),
             choices(plan.seriesChanges, 'series', seriesFields, keeps)) : null;
         const setChoices = plan.setChanges.length
           ? card(heading('作品セット名の差分'), choices(plan.setChanges, 'set', { name: '作品セット名' }, keeps)) : null;
@@ -205,9 +205,19 @@ export function exportView(series, work) {
 }
 
 export function designList(work) {
-  return card(heading('個別設計'), note('番号のカードを開いて設計を編集できます。画像確認は制作工程に表示しています。'),
-    el('ul', { class: 'stack design-list' }, work.designs.map(item =>
+  const search = el('input', { type: 'search', placeholder: '001' });
+  const panel = el('div');
+  const build = items => card(heading('個別設計'), note('番号のカードを開いて設計を編集できます。画像確認は制作工程に表示しています。'),
+    el('ul', { class: 'stack design-list' }, items.map(item =>
       el('li', {}, el('a', { href: routes.item(work, item.number) },
         el('span', { class: 'design-summary' }, el('strong', {}, item.number + '　' + (item.phrase || '文言未入力')),
           el('small', {}, '設計を編集')), el('span', { class: item.complete ? 'badge complete' : 'badge' }, item.complete ? '完成' : '未完成'))))));
+  const update = () => {
+    const query = search.value.trim().normalize('NFKC');
+    const matched = work.designs.filter(item => item.number.includes(query) || item.phrase.includes(query));
+    panel.replaceChildren(matched.length ? build(matched) : note('一致する番号がありません。'));
+  };
+  search.addEventListener('input', update);
+  update();
+  return card(labeled('番号や文言で探す', search), panel);
 }

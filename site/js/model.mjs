@@ -13,7 +13,7 @@ export const seriesFields = {
 export const designFields = ['phrase', 'motif', 'usageScene', 'composition', 'poseMovement',
   'expression', 'direction', 'mainColor', 'subColor', 'decoration', 'text', 'textPosition',
   'textSizePolicy', 'required', 'ng', 'priority'];
-export const statuses = { production: '制作中', preparing: '提出準備', scheduled: '申請予定', submitted: '申請済み', selling: '販売中' };
+export const statuses = { production: '制作中', preparing: '提出準備完了', scheduled: '申請予定', submitted: '申請済み', reviewing: '審査中', approved: '承認', selling: '販売中' };
 export const protagonists = { inherit: 'シリーズに従う（未設定）', text: '文字主体', character: 'キャラクター主体', motif: 'モチーフ主体' };
 export const referenceModes = { series: 'シリーズ共通のみ', work: '作品セット専用のみ', both: '両方', none: '使用しない' };
 export const referenceRoles = { style: '画風参照型', character: 'キャラクター固定型' };
