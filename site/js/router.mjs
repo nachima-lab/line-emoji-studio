@@ -9,6 +9,9 @@ export const routes = {
   loose: row => routes.work(row) + '/loose',
   review: row => routes.work(row) + '/review',
   image: (row, number) => routes.work(row) + '/image/' + number,
+  submission: row => routes.work(row) + '/submission',
+  publication: row => routes.work(row) + '/publication',
+  tags: row => routes.work(row) + '/tags',
   settings: '#/settings', all: '#/works', restore: '#/restore', diagnostics: '#/diagnostics'
 };
 export function readRoute() {
@@ -17,7 +20,7 @@ export function readRoute() {
   const [page, seriesId, workId, subpage, number] = parts;
   if (parts.length > 3) {
     if (['emoji', 'sticker'].includes(page) && seriesId && workId &&
-      ((parts.length === 4 && ['import', 'export', 'production', 'sheet', 'loose', 'review'].includes(subpage)) ||
+      ((parts.length === 4 && ['import', 'export', 'production', 'sheet', 'loose', 'review', 'submission', 'publication', 'tags'].includes(subpage)) ||
         (parts.length === 5 && ['design', 'image'].includes(subpage) && /^\d{3}$/.test(number)))) {
       return { page: subpage, type: page, seriesId, workId, number };
     }

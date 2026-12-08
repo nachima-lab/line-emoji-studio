@@ -22,11 +22,18 @@ async function readImage(blob) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput }, progress = () => {}) {
   progress('画像を読み込んでいます…');
   const image = await readImage(blob);
   try {
-    if (!layout) return { ...await renderCell(image, type, settings), width: image.width, height: image.height };
+    if (accessory && fromOutput) {
+      const base = await renderCell(image, type, settings);
+      const rendered = await readImage(base.png);
+      try {
+        return await renderCell(rendered, type, { scale: 1, x: 0, y: 0, transparent: false, threshold: 255 }, accessory);
+      } finally { rendered.close?.(); }
+    }
+    if (!layout) return { ...await renderCell(image, type, settings, accessory), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
     const cells = [];
@@ -42,7 +49,7 @@ export async function processImage({ blob, type, settings, layout }, progress = 
   }
 }
 
-async function renderCell(image, type, settings) {
+async function renderCell(image, type, settings, accessory) {
   const crop = cropWithin(settings.crop, image.width, image.height);
   // Cap working raster memory without changing the stored source crop coordinates.
   const sample = Math.min(1, 2400 / Math.max(crop.w, crop.h));
@@ -56,6 +63,12 @@ async function renderCell(image, type, settings) {
   context.putImageData(pixels, 0, 0);
   const box = settings.transparent && bounds ? bounds : { x: 0, y: 0, w: sw, h: sh };
   const frame = placement(type, { w: box.w / sample, h: box.h / sample }, settings);
+  if (accessory) {
+    const [width, height] = accessory;
+    const scale = Math.min((width - 4) / box.w, (height - 4) / box.h);
+    const w = box.w * scale, h = box.h * scale;
+    Object.assign(frame, { width, height, margin: 0, x: (width - w) / 2, y: (height - h) / 2, w, h });
+  }
   const output = canvas(frame.width, frame.height);
   const draw = output.getContext('2d', { willReadFrequently: true });
   draw.imageSmoothingQuality = 'high';
@@ -87,10 +100,17 @@ async function renderCell(image, type, settings) {
     ...(!blank && boundary ? ['絵が切り出しの境界に触れています。位置ずれや切れを確認してください。'] : []),
     ...(!blank && (clipped || touchesFrame) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
   ];
+  let left = frame.width, top = frame.height, right = -1, bottom = -1;
+  for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
+    if (!pixelsOut.data[(y * frame.width + x) * 4 + 3]) continue;
+    left = Math.min(left, x); right = Math.max(right, x);
+    top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  const margins = right < 0 ? null : [top, frame.width - 1 - right, frame.height - 1 - bottom, left];
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
   const hash = !blank && globalThis.crypto?.subtle
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixelsOut.data)), byte => byte.toString(16).padStart(2, '0')).join('') : null;
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }

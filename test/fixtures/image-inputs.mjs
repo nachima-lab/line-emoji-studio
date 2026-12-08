@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-function pack(name, data) {
+export function pngChunk(name, data) {
   const label = Buffer.from(name);
   const size = Buffer.alloc(4);
   size.writeUInt32BE(data.length);
@@ -40,8 +40,8 @@ export function testPng({ cols = 1, rows = 1, blank = -1, width = 96 * cols, hei
   header.writeUInt32BE(height, 4);
   header[8] = 8;
   header[9] = channels === 3 ? 2 : 6;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pack('IHDR', header),
-    pack('IDAT', deflateSync(raster, { level: large ? 0 : 6 })), pack('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(raster, { level: large ? 0 : 6 })), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

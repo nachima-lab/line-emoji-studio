@@ -62,6 +62,12 @@ export function validateManifest(data) {
     numbers.add(design.number);
     ids.add(design.id);
   }
+  for (const key of ['tab', 'main']) {
+    const choice = work.submission?.[key];
+    if (choice == null) continue;
+    requireValue(record(choice) && (choice.imageId ? byId.get(choice.imageId)?.workId === work.id : numbers.has(choice.number)),
+      '提出用の画像選択が、作品内の番号または原画を参照していません。');
+  }
   return data;
 }
 
@@ -127,6 +133,10 @@ export function duplicateBackup(source) {
   const { series, work, images } = structuredClone(source);
   const idMap = new Map([series, work, ...work.designs, ...images].map(item => [item.id, uuid()]));
   const mapId = id => id === null ? null : idMap.get(id);
+  for (const key of ['tab', 'main']) {
+    if (work.submission?.[key]?.imageId) work.submission[key].imageId = mapId(work.submission[key].imageId);
+  }
+  if (work.publication?.registration) work.publication.registration.workSetId = mapId(work.id);
   const timestamp = now();
   return {
     series: [{ ...series, id: mapId(series.id), imageIds: series.imageIds.map(mapId), createdAt: timestamp, updatedAt: timestamp }],

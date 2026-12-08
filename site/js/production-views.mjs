@@ -63,10 +63,10 @@ export function productionView(series, work, commands) {
   });
   function regroup(size) {
     const next = batchFor({ ...commands.getWork(work.id), imageBatch: undefined }, size, true);
-    if (next.numbers.length && batch.cols * batch.rows >= next.numbers.length) {
+    if (size === batch.count && next.numbers.length && batch.cols * batch.rows >= next.numbers.length) {
       Object.assign(next, { cols: batch.cols, rows: batch.rows });
     }
-    save(next, next.numbers.length + '件で今回のバッチを組みました。');
+    save(next, next.numbers.length + '件で今回のバッチを組みました。列数と行数は手動でも変更できます。');
     const [cols, rows] = layout.querySelectorAll('input');
     cols.value = next.cols;
     rows.value = next.rows;

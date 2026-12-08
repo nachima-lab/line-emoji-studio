@@ -1,0 +1,176 @@
+import { test as base, expect, chromium, webkit } from 'playwright/test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import JSZip from 'jszip';
+import { testPng, pngChunk } from './fixtures/image-inputs.mjs';
+
+const test = base.extend({
+  studio: async ({ browserName }, use, info) => {
+    const path = await mkdtemp(join(tmpdir(), 'phase3-studio-'));
+    const { baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, launchOptions } = info.project.use;
+    let context;
+    try {
+      context = await (browserName === 'webkit' ? webkit : chromium).launchPersistentContext(path,
+        { baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, ...launchOptions });
+      await use(context.pages()[0]);
+    } finally {
+      await context?.close();
+      await rm(path, { recursive: true, force: true });
+    }
+  }
+});
+async function makeSet(page) {
+  await page.goto('./');
+  await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
+  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await page.getByLabel('作品セット名', { exact: true }).fill('検証作品');
+  await page.getByRole('button', { name: '作品セットを作成する' }).click();
+  await expect(page.getByRole('heading', { name: '検証作品', exact: true })).toBeVisible();
+  return page.url();
+}
+const submitRoute = page => page.getByRole('link', { name: '提出準備・最終チェックとZIP' });
+const check = page => page.getByRole('button', { name: '最終チェックを実行する' });
+const saveZIP = page => page.getByRole('button', { name: '提出用ZIPを保存する', exact: true });
+async function download(page, button) {
+  const next = page.waitForEvent('download');
+  await page.getByRole('button', { name: button, exact: true }).click();
+  const completed = await next;
+  return { name: completed.suggestedFilename(), data: await readFile(await completed.path()) };
+}
+function file(name, buffer) { return { name, buffer, mimeType: 'image/png' }; }
+
+test('最終チェックの阻止、スタンプのZIPと実測、ワンタップ受け渡し、選択と復元', async ({ studio: page }) => {
+  test.setTimeout(90000);
+  const workUrl = await makeSet(page);
+  await submitRoute(page).click();
+  await expect(saveZIP(page)).toBeDisabled();
+  await check(page).click();
+  await expect(page.getByText('未合格 — 枚数', { exact: true })).toBeVisible();
+  await expect(saveZIP(page)).toBeDisabled();
+  await page.goto(workUrl);
+  await page.getByRole('link', { name: '画像制作・画像を取り込む' }).click();
+  await page.getByRole('link', { name: 'バラ画像を追加・差し替えする' }).click();
+  const inputs = Array.from({ length: 8 }, (_, i) => file(String(i + 1).padStart(3, '0') + (i === 1 ? '_edge_touch' : '') + '.png',
+    testPng({ width: 96 + i * 21, height: 96 })));
+  await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(inputs);
+  await expect(page.getByLabel('002_edge_touch.png の割り当て番号')).toHaveValue('002');
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await expect(page.getByText('8件を登録しました。', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(page.getByText('8件の判定が完了しました。')).toBeVisible();
+  await page.getByRole('button', { name: '番号を選ぶモードを開く' }).click();
+  for (let n = 1; n <= 8; n++) await page.getByLabel(String(n).padStart(3, '0') + ' を選ぶ', { exact: true }).check();
+  await page.getByRole('button', { name: '選んだ画像をOKにする' }).click();
+  await expect(page.getByText('画像 8/8・OK 8/8', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await submitRoute(page).click();
+  await page.getByRole('combobox', { name: 'タブ画像', exact: true }).selectOption('001');
+  await expect(page.getByAltText('tab.png のプレビュー')).toBeVisible();
+  await page.getByLabel('メイン画像の専用画像を選ぶ').setInputFiles(file('専用.png', testPng()));
+  await expect(page.getByAltText('main.png のプレビュー')).toBeVisible();
+  await page.getByRole('checkbox', { name: '001', exact: true }).check();
+  await expect(page.getByAltText('001 のおすすめ画像')).toBeVisible();
+  // Force one rendered output over 1MB without changing its dimensions or pixels.
+  const padding = pngChunk('tEXt', Buffer.concat([Buffer.from('Fixture\0'), Buffer.alloc(1_000_000, 65)]));
+  await page.evaluate(base64 => {
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      set onmessage(callback) {
+        super.onmessage = event => {
+          const output = event.data.result;
+          if (output?.png) {
+            window.Worker = NativeWorker;
+            const extra = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+            output.png = new Blob([output.png.slice(0, -12), extra, output.png.slice(-12)], { type: 'image/png' });
+          }
+          callback(event);
+        };
+      }
+    };
+  }, padding.toString('base64'));
+  await check(page).click();
+  await expect(page.getByText('未合格 — PNG容量', { exact: true })).toBeVisible({ timeout: 25000 });
+  await expect(page.getByText(/01\.png — .*上限1MB/)).toBeVisible();
+  await expect(saveZIP(page)).toBeDisabled();
+  await check(page).click();
+  await expect(page.getByText('最終チェックが完了しました。')).toBeVisible({ timeout: 25000 });
+  await expect(page.getByText('すべて合格しました。提出用ZIPを保存できます。')).toBeVisible();
+  await page.getByText('提出PNGの番号と実測値').click();
+  await expect(page.getByText(/370×320px.*96\.01dpi・RGB/).first()).toBeVisible();
+  const { name, data } = await download(page, '提出用ZIPを保存する');
+  expect(name).toBe('検証作品-LINE提出用.zip');
+  await expect(page.getByText(/検証作品-LINE提出用.zip を作成しました。容量/)).toBeVisible();
+  const archive = await JSZip.loadAsync(data);
+  expect(Object.keys(archive.files)).toEqual(['01.png','02.png','03.png','04.png','05.png','06.png','07.png','08.png','tab.png','main.png']);
+  for (const [name, w, h] of [['01.png', 370, 320], ['tab.png', 96, 74], ['main.png', 240, 240]]) {
+    const png = await archive.file(name).async('nodebuffer');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([w,h,6]);
+    expect(png.readUInt32BE(png.indexOf('pHYs') + 4)).toBe(3780);
+  }
+  const preview = await page.getByAltText('01.png の提出PNG').evaluate(async node =>
+    Array.from(new Uint8Array(await (await fetch(node.src)).arrayBuffer())));
+  expect(Buffer.from(preview)).toEqual(await archive.file('01.png').async('nodebuffer'));
+  const handoff = await download(page, '受け渡し3点をまとめて保存する');
+  const handoffZip = await JSZip.loadAsync(handoff.data);
+  expect(Object.keys(handoffZip.files)).toHaveLength(3);
+  expect(await handoffZip.file('検証作品-販売情報.txt').async('string')).toContain('おすすめ — 001');
+  await page.getByRole('combobox', { name: 'スタンプZIPの連番桁数' }).selectOption('3');
+  await expect(page.getByText('再チェックが必要です。', { exact: false })).toBeVisible();
+  await expect(saveZIP(page)).toBeDisabled();
+  await page.goto(workUrl);
+  const backup = await download(page, 'バックアップZIPを書き出す');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'backup.zip', buffer: backup.data, mimeType: 'application/zip' });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await submitRoute(page).click();
+  await expect(page.getByAltText('main.png のプレビュー')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '001', exact: true })).toBeChecked();
+});
+
+test('タグ、公開情報、半角換算とDBの自動再接続', async ({ studio: page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+  });
+  const workUrl = await makeSet(page);
+  await page.getByRole('link', { name: '001 の設計を編集', exact: true }).click();
+  await page.getByLabel('文言', { exact: true }).fill('おはよう');
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await submitRoute(page).click();
+  await page.getByRole('link', { name: '番号ごとのタグを設定する' }).click();
+  await page.getByRole('checkbox', { name: 'おはよう', exact: true }).first().check();
+  await expect(page.getByRole('heading', { name: '選択中 1/9' })).toBeVisible();
+  await page.getByRole('link', { name: '提出準備に戻る' }).click();
+  const listing = await download(page, '番号・文言・使用場面・タグの一覧を保存する');
+  expect(listing.data.toString()).toContain('001｜おはよう｜｜おはよう');
+  await page.getByRole('link', { name: '番号ごとのタグを設定する' }).click();
+  const unselected = page.locator('.tag-list').last().locator('input:not(:checked)');
+  for (let i = 1; i < 9; i++) await unselected.first().click();
+  await expect(page.getByRole('heading', { name: '選択中 9/9' })).toBeVisible();
+  await unselected.first().click();
+  await expect(page.getByText('タグは9個までです。', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '提出準備に戻る' }).click();
+  await page.getByRole('link', { name: '公開情報を編集する' }).click();
+  await page.getByRole('button', { name: '指示文をコピーする' }).click();
+  await expect.poll(() => page.evaluate(() => window.copied)).toContain('半角1・全角2');
+  const id = workUrl.split('/').at(-1);
+  await page.getByLabel('登録用JSON').fill(JSON.stringify({ version: 1, workSetId: id, productType: 'sticker', titleEn: 'Bird', titleJa: '鳥' }));
+  await page.getByRole('button', { name: '日本語・英語タイトルを取り込む' }).click();
+  await expect(page.getByLabel('日本語タイトル')).toHaveValue('鳥');
+  await page.getByLabel('英語説明文').fill('x'.repeat(161));
+  await page.getByLabel('日本語タイトル').fill('鳥'.repeat(21));
+  await page.getByLabel('クリエイター名').fill('鳥'.repeat(26));
+  await page.getByLabel('コピーライト').fill('A-B');
+  for (const value of ['161/160','42/40','52/50','半角英数字以外']) await expect(page.getByText(value, { exact: false }).last()).toBeVisible();
+  await page.getByRole('link', { name: '提出準備に戻る' }).click();
+  await check(page).click();
+  await expect(page.getByText('未合格 — 公開情報', { exact: true })).toBeVisible();
+  const sale = await download(page, '販売情報テキストを保存する');
+  expect(sale.data.toString()).toContain('価格 — ¥190');
+  await page.getByRole('link', { name: '設定', exact: true }).click();
+  await page.getByRole('link', { name: '保存診断を開く' }).click();
+  await page.getByRole('button', { name: 'DBを閉じて再接続を確認する' }).click();
+  await expect(page.getByText('DBに自動再接続して保存しました。再接続回数 1回')).toBeVisible();
+  await expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
+});

@@ -178,7 +178,8 @@ export function workDetail(work, series, commands) {
   const counts = imageCounts(work);
   const nextLink = next ? link(next.number + ' の設計を編集', routes.item(work, next.number), primary)
     : counts.registered < work.count ? link('画像制作を開く', routes.production(work), primary)
-      : link('画像確認を開く', routes.review(work), primary);
+      : counts.ok < work.count ? link('画像確認を開く', routes.review(work), primary)
+        : link('提出準備を開く', routes.submission(work), primary);
   return [title(work.name), card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
@@ -203,8 +204,10 @@ export function workDetail(work, series, commands) {
     card(heading('制作工程'), el('ol', { class: 'steps' },
       stages.map(([label, phase]) => el('li', {},
         label === '画像制作' ? link('画像制作・画像を取り込む', routes.production(work))
-          : label === '画像確認' ? link('画像確認・完成イメージを見る', routes.review(work)) : el('strong', {}, label),
-        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : phase === 2 ? '' : ' — 未実装・Phase ' + phase + ' 対応予定'))))),
+          : label === '画像確認' ? link('画像確認・完成イメージを見る', routes.review(work))
+          : label === '提出データ' ? link('提出準備・最終チェックとZIP', routes.submission(work))
+          : label === '公開情報' ? link('公開情報・販売情報を編集', routes.publication(work)) : el('strong', {}, label),
+        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : phase <= 3 ? '' : ' — 未実装・Phase ' + phase + ' 対応予定'))))),
     designList(work), referenceSettings('works', work, commands, series)];
 }
 
@@ -263,6 +266,15 @@ export function diagnostics(snapshot, commands) {
         details.textContent = commands.storageDiagnostic() || '記録なし';
       } finally { event.target.disabled = false; }
     }), result, el('details', {}, el('summary', {}, '保存エラーの詳細'), details),
+    button('DBを閉じて再接続を確認する', async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        const count = await commands.testReconnect();
+        result.textContent = 'DBに自動再接続して保存しました。再接続回数 ' + count + '回';
+      } catch (error) { result.textContent = error.message; }
+      finally { control.disabled = false; }
+    }),
     heading('画像判定の診断'),
     work ? button('画像判定の失敗を再現する', () => commands.simulateImageError(work))
       : note('作品セットに画像を登録すると、判定失敗を再現できます。'),

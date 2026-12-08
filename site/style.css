@@ -84,3 +84,9 @@ dialog::backdrop { background: #172a26aa; }
 .image-black { background: #111; }
 .image-chat { background: #92afd1; }
 .judgment { overflow-wrap: anywhere; }
+.submission-controls { min-width: 0; border: 0; margin: 0; padding: 0; }
+.submission-accessory { margin-block: .75rem; }
+.submission-accessory img { display: block; max-width: 100%; object-fit: contain; }
+.tag-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .25rem .75rem; }
+.tag-list label { font-weight: 500; overflow-wrap: anywhere; margin: 0; }
+.tag-list input { flex-shrink: 0; }

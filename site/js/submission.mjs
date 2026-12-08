@@ -1,0 +1,216 @@
+import { defaultFrame, settingsFor } from './production.mjs';
+import { requireValue } from './model.mjs';
+
+export const languages = { ja: '日本語', en: '英語', zhHant: '繁体字', th: 'タイ語' };
+export const limits = { png: 1_000_000, emoji: 20_000_000, sticker: 60_000_000 };
+export const bytesText = bytes => (bytes / 1_000_000).toFixed(bytes < 100_000 ? 4 : 3) + ' MB（' + bytes.toLocaleString('ja-JP') + ' バイト）';
+export const publication = work => ({
+  titles: {}, descriptions: {}, price: 190, creator: '', copyright: '', ...work.publication
+});
+export const halfWidth = text => Array.from(text ?? '').reduce((n, char) =>
+  n + (/^[\x00-\x7f\uff61-\uff9f\uffa0-\uffdc\uffe8-\uffee]$/.test(char) ? 1 : 2), 0);
+
+export function textChecks(info) {
+  const fields = Object.entries(languages).flatMap(([key, label]) => [
+    [label + 'タイトル', info.titles[key] ?? '', 40], [label + '説明文', info.descriptions[key] ?? '', 160]
+  ]);
+  fields.push(['クリエイター名', info.creator, 50], ['コピーライト', info.copyright, 50]);
+  return fields.map(([label, value, limit]) => {
+    const length = halfWidth(value);
+    const reasons = [];
+    if (length > limit) reasons.push((length - limit) + '超過');
+    if (label === 'コピーライト' && value && !/^[A-Za-z0-9]+$/.test(value)) reasons.push('半角英数字以外を含みます');
+    return { label, length, limit, reasons };
+  });
+}
+
+export function readListingJSON(text, work) {
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new Error('登録用JSONを読み取れません。コードブロックを外し、JSON本体を貼り付けてください。'); }
+  const keys = ['version', 'workSetId', 'productType', 'titleEn', 'titleJa'];
+  requireValue(data && typeof data === 'object' && keys.every(key => Object.hasOwn(data, key)), '指定の5項目が必要です。');
+  requireValue(data.version === 1 && data.workSetId === work.id && data.productType === work.type,
+    '作品ID・種別・バージョンが一致しません。この作品の指示文から作成したJSONを貼り付けてください。');
+  requireValue(typeof data.titleJa === 'string' && data.titleJa.trim() && typeof data.titleEn === 'string' && data.titleEn.trim(),
+    '日本語・英語のタイトルを入力してください。');
+  return Object.fromEntries(keys.map(key => [key, data[key]]));
+}
+
+export function listingPrompt(series, work) {
+  return ['LINE Creators Market向けの英語・日本語のタイトルと説明文を作成してください。',
+    '半角1・全角2で数え、各タイトル40以下、説明文160以下とし、各案の実測値を添えてください。',
+    '作品名 — ' + work.name, 'シリーズ — ' + series.settings.name, '想定購入者 — ' + series.settings.audience,
+    '使用場面 — ' + series.settings.usageScene,
+    ...work.designs.map(item => item.number + '｜' + item.phrase + '｜' + item.usageScene),
+    '最後に登録用JSONを次の5項目だけで出力してください。ID・種別は変更しないでください。',
+    JSON.stringify({ version: 1, workSetId: work.id, productType: work.type, titleEn: '英語タイトル', titleJa: '日本語タイトル' }, null, 2)].join('\n');
+}
+
+const oneLine = value => String(value ?? '').replace(/[\r\n]+/g, ' ');
+export function handoffLines(work) {
+  return [oneLine(work.name), '登録数 ' + work.designs.filter(item => item.imageId).length + '/' + work.count,
+    ...work.designs.map(item => [item.number, oneLine(item.phrase), oneLine(item.usageScene), (item.tags ?? []).join('、')].join('｜'))].join('\n');
+}
+
+export function salesText(work) {
+  const data = publication(work);
+  return [work.name, ...Object.entries(languages).flatMap(([key, label]) => [
+    label + 'タイトル — ' + (data.titles[key] ?? ''), label + '説明文 — ' + (data.descriptions[key] ?? '')
+  ]), '価格 — ¥' + data.price, 'クリエイター名 — ' + data.creator, 'コピーライト — ' + data.copyright,
+    'おすすめ — ' + ((work.submission?.recommended ?? []).join('、') || '未選択')].join('\n');
+}
+
+export function tagSuggestions(item, categories) {
+  const normalize = text => text.normalize('NFKC').toLocaleLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
+  const values = [item.phrase, item.usageScene].map(normalize).filter(text => text.length > 1);
+  return [...new Set(categories.flatMap(category => category.tags))].map(tag => {
+    const key = normalize(tag);
+    return { tag, score: !key ? 0 : Math.max(0, ...values.map(text =>
+      key === text ? 100 : text.includes(key) && key.length >= 2 ? 40 + key.length : key.includes(text) ? 20 : 0)) };
+  }).filter(candidate => candidate.score).sort((a, b) => b.score - a.score).slice(0, 12).map(candidate => candidate.tag);
+}
+
+export function submissionKey(work) {
+  return JSON.stringify([work.name, work.type, work.count, work.submission ?? {}, publication(work),
+    work.designs.map(item => [item.number, item.imageId, item.imageReview, settingsFor(item)])]);
+}
+
+export function listingFilename(work, suffix) {
+  return work.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 110) + suffix;
+}
+
+export async function pngMetrics(png, rendered) {
+  const bytes = new Uint8Array(await png.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  requireValue(bytes.length >= 33 && view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a
+    && view.getUint32(8) === 13 && view.getUint32(12) === 0x49484452, 'PNGのヘッダーを読み取れません。');
+  const width = view.getUint32(16), height = view.getUint32(20), color = bytes[25];
+  let dpi = null;
+  for (let i = 8; i + 12 <= bytes.length;) {
+    const length = view.getUint32(i);
+    if (i + 12 + length > bytes.length) break;
+    if (view.getUint32(i + 4) === 0x70485973 && length === 9 && bytes[i + 16] === 1) {
+      dpi = Math.min(view.getUint32(i + 8), view.getUint32(i + 12)) * .0254;
+    }
+    i += length + 12;
+  }
+  return { width, height, bytes: png.size, dpi, rgb: [2, 6].includes(color),
+    transparent: color === 6 && !!rendered.transparent, margins: rendered.margins, blank: rendered.blank, hash: rendered.hash };
+}
+
+export function accessoryRequest(work, key, getImage) {
+  const choice = work.submission?.[key];
+  if (!choice) return null;
+  const item = work.designs.find(row => row.number === choice.number);
+  const image = getImage(choice.imageId ?? item?.imageId);
+  if (!image?.original) return null;
+  return { blob: image.original, type: work.type, settings: item ? settingsFor(item) : defaultFrame,
+    ...(item ? { fromOutput: true } : {}), accessory: key === 'main' ? [240, 240] : [96, 74] };
+}
+
+export function pngFilename(work, number) {
+  const digits = work.type === 'sticker' ? (work.submission?.digits === 3 ? 3 : 2) : 3;
+  return String(Number(number)).padStart(digits, '0') + '.png';
+}
+
+export function measureChecks(work, records, zipBytes) {
+  const issues = new Map();
+  const labels = ['枚数', '重複', '全画像OK', 'PNG・透過', '書き出しサイズ', 'PNG容量', 'ZIP容量',
+    '72dpi以上・RGB', '余白', 'タブ画像', ...(work.type === 'sticker' ? ['メイン画像'] : []), '全面透明・空白', '公開情報'];
+  labels.forEach(label => issues.set(label, []));
+  const issue = (name, text, advisory = false) => issues.get(name).push({ text, advisory });
+  const regular = records.filter(row => row.item);
+  const missing = work.designs.filter(item => !item.imageId).map(item => item.number);
+  if (missing.length || regular.length !== work.count) issue('枚数', '登録 ' + (work.count - missing.length) + '/' + work.count + '。未登録 — ' + missing.join('、'));
+  const notOK = work.designs.filter(item => item.imageReview !== 'ok').map(item => item.number);
+  if (notOK.length) issue('全画像OK', '未確認・要修正 — ' + notOK.join('、'));
+  for (const [key, label] of [['tab', 'タブ画像'], ...(work.type === 'sticker' ? [['main', 'メイン画像']] : [])]) {
+    if (!records.some(row => row.key === key && row.metrics)) issue(label, '画像を選択し、提出用PNGを生成してください。');
+  }
+  const missingOutputs = records.filter(row => row.metrics).length !== work.count + (work.type === 'sticker' ? 2 : 1);
+  if (missingOutputs) for (const name of ['PNG・透過', '書き出しサイズ', 'PNG容量', '72dpi以上・RGB', '余白', '全面透明・空白']) {
+    issue(name, '生成できていない画像があります。タブ・メインの選択と画像登録を確認してください。');
+  }
+  if (regular.filter(row => row.metrics).length !== work.count) issue('重複', 'すべての番号のPNGを生成してから比較します。');
+  const hashes = new Map();
+  for (const row of records) {
+    const { name, metrics: m, item, key, error } = row;
+    if (!m) {
+      issue('PNG・透過', name + ' — ' + error);
+      continue;
+    }
+    if (!m.transparent) issue('PNG・透過', name + ' — 透過ピクセルがありません。');
+    if (!(m.dpi >= 72) || !m.rgb) issue('72dpi以上・RGB', name + ' — ' + (m.dpi?.toFixed(2) ?? '解像度なし') + 'dpi、' + (m.rgb ? 'RGB' : 'RGB以外'));
+    const [width, height] = key === 'main' ? [240, 240] : key === 'tab' ? [96, 74] : [180, 180];
+    const sizeOK = item && work.type === 'sticker'
+      ? m.width > 0 && m.height > 0 && m.width <= 370 && m.height <= 320 && m.width % 2 === 0 && m.height % 2 === 0
+      : m.width === width && m.height === height;
+    if (!sizeOK) issue('書き出しサイズ', name + ' — ' + m.width + '×' + m.height + 'px');
+    if (m.bytes > limits.png) issue('PNG容量', name + ' — ' + bytesText(m.bytes) + '。上限1MB');
+    if (m.blank || !m.margins) issue('全面透明・空白', name + ' — 絵が見当たりません。');
+    if (item && m.hash) {
+      if (hashes.has(m.hash)) issue('重複', hashes.get(m.hash) + ' と ' + item.number + ' の出力が一致します。');
+      else hashes.set(m.hash, item.number);
+    }
+    if (item && m.margins) {
+      if (work.type === 'sticker' && Math.min(...m.margins) < 10) issue('余白', name + ' — 透明な余白の最小値が ' + Math.min(...m.margins) + 'pxです。');
+      if (work.type === 'emoji' && Math.max(Math.min(m.margins[0], m.margins[2]), Math.min(m.margins[1], m.margins[3])) > 20) {
+        issue('余白', name + ' — 余白が広めです。見え方を確認してください。', true);
+      }
+    }
+  }
+  if (zipBytes === null) issue('ZIP容量', 'すべての提出用PNGを生成できると実測します。');
+  else if (zipBytes > limits[work.type]) issue('ZIP容量', bytesText(zipBytes) + '。上限' + limits[work.type] / 1e6 + 'MB');
+  for (const check of textChecks(publication(work))) for (const reason of check.reasons) {
+    issue('公開情報', check.label + ' — ' + check.length + '/' + check.limit + '、' + reason);
+  }
+  return [...issues].map(([label, entries]) => ({ label, pass: entries.every(entry => entry.advisory),
+    reasons: entries.map(entry => entry.text), advisory: entries.length > 0 && entries.every(entry => entry.advisory) }));
+}
+
+export async function submissionCheck(work, getImage, run, JSZip, progress, active = () => true) {
+  const records = [];
+  const requests = work.designs.map(item => ({
+    item, name: pngFilename(work, item.number),
+    request: item.imageId && getImage(item.imageId)?.original ? {
+      blob: getImage(item.imageId).original, type: work.type, settings: settingsFor(item)
+    } : null
+  }));
+  for (const key of work.type === 'sticker' ? ['tab', 'main'] : ['tab']) {
+    requests.push({ key, name: key + '.png', request: accessoryRequest(work, key, getImage) });
+  }
+  for (const [index, row] of requests.entries()) {
+    if (!active()) throw new Error('確認を中止しました。');
+    progress((index + 1) + '/' + requests.length + '件 — ' + row.name);
+    if (!row.request) {
+      if (row.item?.imageId) records.push({ name: row.name, item: row.item, error: '原画が見つかりません。' });
+      continue;
+    }
+    try {
+      const rendered = await run(row.request);
+      records.push({ name: row.name, item: row.item, key: row.key, png: rendered.png,
+        metrics: await pngMetrics(rendered.png, rendered.result) });
+    } catch (error) {
+      records.push({ name: row.name, item: row.item, key: row.key, error: error.message });
+    }
+  }
+  let zip = null;
+  let zipError;
+  if (records.length === requests.length && records.every(row => row.png)) {
+    if (!active()) throw new Error('確認を中止しました。');
+    try {
+      const archive = new JSZip();
+      for (const row of records) archive.file(row.name, await row.png.arrayBuffer());
+      zip = await archive.generateAsync({ type: 'blob', compression: 'STORE' }, metadata =>
+        progress('ZIP容量を実測しています — ' + Math.floor(metadata.percent) + '%'));
+    } catch {
+      zipError = 'ZIPの作成に失敗しました。最終チェックを再試行してください。';
+    }
+  }
+  const zipBytes = zip?.size ?? null;
+  const checks = measureChecks(work, records, zipBytes);
+  if (zipError) checks.find(row => row.label === 'ZIP容量').reasons = [zipError];
+  return { zip, records, report: { key: submissionKey(work), at: new Date().toISOString(), zipBytes, checks,
+    images: records.map(row => ({ name: row.name, number: row.item?.number, metrics: row.metrics, error: row.error })) } };
+}

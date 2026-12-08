@@ -17,9 +17,28 @@ export function openDatabase(name = databaseName) {
 }
 
 export function repository(db) {
-  async function transact(names, mode, run) {
+  const name = db.name;
+  let disconnected = false;
+  let reopening;
+  let reconnects = 0;
+  function watch(connection) {
+    connection.addEventListener('close', () => { if (db === connection) disconnected = true; });
+    connection.addEventListener('versionchange', () => { if (db === connection) disconnected = true; });
+  }
+  watch(db);
+  async function reconnect(connection) {
+    if (connection !== db && !disconnected) return;
+    reopening ??= openDatabase(name).then(next => {
+      db = next;
+      watch(next);
+      disconnected = false;
+      reconnects++;
+    }).finally(() => { reopening = undefined; });
+    await reopening;
+  }
+  function transaction(connection, names, mode, run) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(names, mode);
+      const tx = connection.transaction(names, mode);
       let result;
       let failure;
       tx.oncomplete = () => resolve(result);
@@ -32,7 +51,23 @@ export function repository(db) {
       }
     });
   }
+  async function transact(names, mode, run) {
+    if (disconnected) await reconnect(db);
+    const connection = db;
+    try {
+      return await transaction(connection, names, mode, run);
+    } catch (error) {
+      const closed = disconnected || error.name === 'InvalidStateError'
+        || ((error.name === 'UnknownError' || error.name === 'AbortError')
+          && /(?:connection|database).*(?:closed|closing|lost)|(?:closed|closing|lost).*(?:connection|database)/i.test(error.message));
+      if (!closed) throw error;
+      await reconnect(connection);
+      return transaction(db, names, mode, run);
+    }
+  }
   return {
+    disconnectForTest() { db.close(); },
+    get reconnects() { return reconnects; },
     async load() {
       const requests = await transact(stores, 'readonly', tx => stores.map(name => tx.objectStore(name).getAll()));
       return Object.fromEntries(stores.map((name, i) => [name, requests[i].result]));

@@ -11,6 +11,9 @@ import { imageProcessor } from './image-client.mjs';
 import { productionView, sheetView, looseView } from './production-views.mjs';
 import { imageEditor, reviewView } from './image-review-views.mjs';
 
+import { publication, submissionKey } from './submission.mjs';
+import { submissionView, publicationView, tagsView } from './submission-views.mjs';
+
 const page = document.querySelector('#page');
 const crumbs = document.querySelector('#breadcrumbs');
 const status = document.querySelector('#save-status');
@@ -52,6 +55,7 @@ async function start() {
     [store, new Map(rows.map(row => [row.id, row]))]));
   let busy = false;
   let activeOperation;
+  const submissions = new Map();
   let lastStorageError = '';
   let simulateImageFailure = false;
   const processor = imageProcessor();
@@ -290,6 +294,71 @@ async function start() {
     },
     getWork: id => tables.works.get(id),
     getImage: id => tables.images.get(id),
+    editSubmission(id, patch) {
+      const work = tables.works.get(id);
+      const submission = { ...work.submission, ...patch };
+      if (JSON.stringify(work.submission) === JSON.stringify(submission)) return;
+      const removed = ['tab', 'main'].map(key => work.submission?.[key]?.imageId)
+        .filter(imageId => imageId && !['tab', 'main'].some(key => submission[key]?.imageId === imageId)
+          && !work.designs.some(item => item.imageId === imageId));
+      const updated = { ...work, submission, updatedAt: now(), imageIds: work.imageIds.filter(id => !removed.includes(id)) };
+      if (!removed.length) {
+        stage('works', updated);
+        return;
+      }
+      requireValue(!busy, '別の保存操作の完了後にもう一度お試しください。');
+      const images = [...new Set(removed)].map(id => ({ id, deleted: true }));
+      queue.stageBatch({ works: [updated], images });
+      apply('works', updated);
+      for (const image of images) apply('images', image);
+    },
+    async saveSubmissionAsset(id, key, file, runtime) {
+      requireValue(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(file.type),
+        'PNG、JPEG、WebP、GIF、AVIFの画像を選んでください。');
+      const original = new Blob([await file.arrayBuffer()], { type: file.type });
+      const work = tables.works.get(id);
+      await runtime.run({ blob: original, type: work.type, accessory: key === 'main' ? [240, 240] : [96, 74],
+        settings: { scale: 1, x: 0, y: 0, transparent: true, threshold: 242 } });
+      await exclusive(async () => {
+        const work = tables.works.get(id);
+        const image = createImage(work.seriesId, { workId: id, original, metadata: { name: file.name } });
+        const submission = { ...work.submission, [key]: { imageId: image.id } };
+        const previous = work.submission?.[key]?.imageId;
+        const remove = previous && !['tab', 'main'].some(name => submission[name]?.imageId === previous)
+          && !work.designs.some(item => item.imageId === previous);
+        await commitNow({ works: [{ ...work, submission, updatedAt: now(),
+          imageIds: [...work.imageIds.filter(id => !remove || id !== previous), image.id] }],
+          images: [image, ...(remove ? [{ id: previous, deleted: true }] : [])] });
+      });
+    },
+    getSubmission: id => submissions.get(id),
+    saveFinalCheck(id, candidate) {
+      const work = tables.works.get(id);
+      requireValue(candidate.report.key === submissionKey(work), '画像または設定が変わりました。最終チェックを再実行してください。');
+      stage('works', { ...work, updatedAt: now(), finalCheck: candidate.report });
+      // Keep only the most recently checked ZIP and preview set in memory.
+      submissions.clear();
+      submissions.set(id, candidate);
+    },
+    editPublication(id, patch) {
+      const work = tables.works.get(id);
+      stage('works', { ...work, updatedAt: now(), publication: { ...publication(work), ...patch } });
+    },
+    saveTags(id, number, tags) {
+      requireValue(tags.length <= 9, 'タグは9個までです。');
+      reviseDesigns(id, item => item.number === number ? { ...item, tags } : item);
+    },
+    async testReconnect() {
+      await exclusive(async () => {
+        requireValue(await queue.drain(), '保留中の保存を先に再試行してください。');
+        const before = repo.reconnects;
+        repo.disconnectForTest();
+        const marker = now();
+        await commitNow({ meta: [{ id: 'reconnect-diagnostic', updatedAt: marker }] });
+        return repo.reconnects > before;
+      });
+      return repo.reconnects;
+    },
     saveBatch(id, imageBatch) {
       const work = tables.works.get(id);
       if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
@@ -385,6 +454,15 @@ async function start() {
         break;
       case 'work':
         if (validWork) content = views.workDetail(work, series, commands);
+        break;
+      case 'submission':
+        if (validWork) content = submissionView(work, commands, runtime);
+        break;
+      case 'publication':
+        if (validWork) content = publicationView(series, work, commands);
+        break;
+      case 'tags':
+        if (validWork) content = tagsView(work, commands);
         break;
       case 'production':
         if (validWork) content = productionView(series, work, commands);

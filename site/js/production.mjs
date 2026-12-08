@@ -44,7 +44,7 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
 }
 
 export function numberFromFile(name, work) {
-  const hit = /^(\d{1,3})\.[^.]+$/.exec(name);
+  const hit = /^(\d{1,3})(?:[_ -][^/]*)?\.[^.]+$/.exec(name);
   const number = hit?.[1].padStart(3, '0');
   return work.designs.some(item => item.number === number) ? number : '';
 }
