@@ -1,27 +1,10 @@
 import { seriesFields, kinds, specs, statuses, protagonists, referenceModes, referenceRoles } from './model.mjs';
 import { routes } from './router.mjs';
+import { seriesPaste, designList } from './design-views.mjs';
+import { referenceSettings } from './reference-views.mjs';
 
-export function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (key === 'class') node.className = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value);
-  }
-  node.append(...children.flat().filter(child => child != null));
-  return node;
-}
-const link = (label, href, style) => el('a', style ? { href, class: style } : { href }, label);
-const button = (label, fn, style = '') => el('button', { type: 'button', onclick: fn, class: style }, label);
-const title = label => el('h1', {}, label);
-const heading = label => el('h2', {}, label);
-const note = label => el('p', { class: 'muted' }, label);
-const card = (...children) => el('section', { class: 'card' }, ...children);
-const actions = (...children) => el('div', { class: 'actions' }, ...children);
-const labeled = (label, field) => el('label', {}, label, field);
-const errorBox = () => el('p', { class: 'error', role: 'alert' });
-const message = (box, error) => { box.textContent = error?.message ?? ''; };
-const primary = 'button primary';
+import { el, link, button, title, heading, note, card, actions, labeled, errorBox, message, primary, select, formFields } from './ui.mjs';
+export { el } from './ui.mjs';
 function focusLink(label, target, style) {
   return el('a', { href: '#' + target.id, class: style, onclick: event => {
     event.preventDefault();
@@ -30,20 +13,6 @@ function focusLink(label, target, style) {
 }
 const normalize = value => value.normalize('NFKC').toLocaleLowerCase().trim();
 const localizedTime = iso => new Date(iso).toLocaleString('ja-JP');
-
-function select(label, name, choices) {
-  const field = el('select', { name }, Object.entries(choices).map(([value, text]) => el('option', { value }, text)));
-  return labeled(label, field);
-}
-
-function formFields(fields, values = {}) {
-  return Object.entries(fields).map(([key, label]) => {
-    const field = el('textarea', { name: key, rows: key === 'name' ? '1' : '2' });
-    field.value = values[key] ?? '';
-    if (key === 'name') field.setAttribute('aria-required', 'true');
-    return labeled(label, field);
-  });
-}
 
 function submitForm(label, children, submit) {
   const box = errorBox();
@@ -75,8 +44,24 @@ export function home() {
 export function seriesList(type, rows, commands) {
   const search = el('input', { type: 'search', placeholder: 'シリーズ名を入力' });
   const list = el('div');
-  const nameInput = formFields({ name: seriesFields.name });
-  const form = submitForm('シリーズを作成する', nameInput, values => commands.addSeries(type, values));
+  const creationKey = 'new-series:' + type;
+  let creationValues = {};
+  try { creationValues = JSON.parse(commands.getDraft(creationKey) || '{}'); } catch {}
+  const nameInput = formFields({ name: seriesFields.name }, creationValues);
+  const nameField = nameInput[0].querySelector('textarea');
+  nameField.addEventListener('input', () => {
+    creationValues = { ...creationValues, name: nameField.value };
+    commands.setDraft(creationKey, JSON.stringify(creationValues));
+  });
+  const paste = seriesPaste('series-paste:' + type, () => ({ ...creationValues, name: nameField.value }), values => {
+    creationValues = { ...creationValues, ...values };
+    nameField.value = creationValues.name ?? '';
+    commands.setDraft(creationKey, JSON.stringify(creationValues));
+  }, commands);
+  const form = submitForm('シリーズを作成する', [nameInput[0], paste], async values => {
+    await commands.addSeries(type, { ...creationValues, ...values });
+    commands.setDraft(creationKey, '');
+  });
   form.id = 'new-series';
   function filter() {
     const result = rows.filter(row => normalize(row.settings.name).includes(normalize(search.value)));
@@ -114,7 +99,7 @@ export function allWorks(rows) {
 export function seriesDetail(series, rows, commands, confirmDelete) {
   const pageTitle = title(series.settings.name);
   const settings = el('section', { class: 'card', id: 'series-settings' }, heading('シリーズ共通設定'));
-  const fields = el('div', {}, formFields(seriesFields, { ...series.settings, name: series.draftName ?? series.settings.name }));
+  const fields = el('div', {}, formFields(seriesFields, { ...series.settings, name: series.draftName ?? series.settings.name }, { copy: true }));
   const box = errorBox();
   const updated = el('p', { role: 'status', class: 'muted' });
   fields.addEventListener('input', event => {
@@ -132,14 +117,26 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
     }
   });
   if (series.draftName !== undefined) message(box, new Error('シリーズ名を入力してください。入力中の内容は復旧用に保持しています。'));
-  settings.append(note('入力した変更は端末内に自動保存されます。'), fields, box, updated);
+  const currentFields = () => Object.fromEntries([...fields.querySelectorAll('textarea')].map(field => [field.name, field.value]));
+  const paste = seriesPaste('series-paste:' + series.id, currentFields, values => {
+    commands.applySeriesSettings(series.id, values);
+    for (const [key, value] of Object.entries(values)) fields.querySelector('[name=' + key + ']').value = value;
+    if (Object.hasOwn(values, 'name')) {
+      pageTitle.textContent = values.name;
+      message(box);
+    }
+    updated.textContent = '共通設定を更新しました。保存状態は画面上部で確認できます。';
+  }, commands);
+  settings.append(note('入力した変更は端末内に自動保存されます。共通設定を変更しても既存の個別設計は自動では変わりません。'), paste, fields, box, updated);
 
   const counts = Object.fromEntries(specs[series.type].counts.map(count => [count, count + '個']));
   const form = submitForm('作品セットを作成する', [
     labeled('作品セット名', el('input', { name: 'name', 'aria-required': 'true' })),
     select('設定個数', 'count', counts), select('主役設定', 'protagonist', protagonists),
-    select('参照シート使用モード', 'referenceMode', { none: referenceModes.none, ...referenceModes }),
-    select('参照画像の役割', 'referenceRole', referenceRoles)
+    note('何を中心に描くかを指定します。'),
+    select('参照シート使用モード', 'referenceMode', { none: '使わない', series: 'シリーズ共通を使う', work: 'セット専用を使う' }),
+    note('制作で参照する画像を選びます。'),
+    select('参照画像の役割', 'referenceRole', referenceRoles), note('画風またはキャラクターの特徴をそろえます。')
   ], values => commands.addWork(series, { ...values, count: Number(values.count) }));
   form.id = 'new-work';
 
@@ -151,9 +148,11 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
     }, 'danger'), link('削除を取り消す', routes.detail(series)))) : null;
 
   return [pageTitle, note(kinds[series.type]), deletion,
-    actions(focusLink('作品セットを作る', form, primary), focusLink('共通設定を編集する', settings, '')),
+    note('まず共通設定を整えてから、作品セットを作成してください。'),
+    actions(focusLink('共通設定を編集する', settings, primary), focusLink('作品セットを作る', form, '')),
+    settings, referenceSettings('series', series, commands),
     heading('作品セット一覧'), workList(rows, '作品セットがありません。下のフォームから作成できます。'),
-    heading('新しい作品セット'), form, settings,
+    heading('新しい作品セット'), form,
     confirmDelete ? null : link('シリーズの削除を確認する', routes.detail(series) + '?delete', 'danger')];
 }
 
@@ -165,7 +164,7 @@ function backupState(work) {
 
 const stages = [['設計', 1], ['画像制作', 2], ['画像確認', 2], ['提出データ', 3], ['公開情報', 3], ['申請準備', 4]];
 
-export function workDetail(work, commands) {
+export function workDetail(work, series, commands) {
   const info = [
     ['制作種別', kinds[work.type]], ['設定個数', work.count + '個'],
     ['制作ステータス', statuses[work.status]], ['設計の進捗', work.designs.filter(item => item.complete).length + ' / ' + work.designs.length + ' 件完成'],
@@ -173,9 +172,12 @@ export function workDetail(work, commands) {
   ];
   const backupLabel = note(backupState(work) + (work.backupAt ? '（' + localizedTime(work.backupAt) + '）' : ''));
   const result = errorBox();
-  return [title(work.name), card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]))),
-    card(heading('制作工程'), note('次の工程は設計です。'), el('ol', { class: 'steps' },
-      stages.map(([label, phase]) => el('li', {}, el('strong', {}, label), el('small', {}, ' — 未実装・Phase ' + phase + ' 対応予定'))))),
+  const completed = work.designs.filter(item => item.complete).length;
+  const next = work.designs.find(item => !item.complete);
+  return [title(work.name), card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
+    el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
+    next ? actions(link(next.number + ' の設計を編集', routes.item(work, next.number), primary)) : note('全番号の設計が完成しています。次の工程は画像制作です。'),
+    actions(link('設計JSONを取り込む', routes.import(work)), link('設計JSONを書き出す', routes.export(work)))),
     card(heading('作品のバックアップ'), backupLabel,
       note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使用できません。'),
       button('バックアップZIPを書き出す', async event => {
@@ -191,7 +193,12 @@ export function workDetail(work, commands) {
         } finally {
           target.disabled = false;
         }
-      }, 'primary'), result, actions(link('バックアップZIPを読み込む', routes.restore)))];
+      }), result, actions(link('バックアップZIPを読み込む', routes.restore))),
+    designList(work),
+    referenceSettings('works', work, commands, series),
+    card(heading('制作工程'), el('ol', { class: 'steps' },
+      stages.map(([label, phase]) => el('li', {}, el('strong', {}, label),
+        el('small', {}, phase === 1 ? ' — 個別設計と設計JSON' : ' — 未実装・Phase ' + phase + ' 対応予定')))))];
 }
 
 export function restore(commands) {
@@ -225,7 +232,12 @@ export function restore(commands) {
       message(box, error);
     }
   });
-  return [title('バックアップから複製復元'), card(labeled('制作室のバックアップZIPを選ぶ', file), preview, box)];
+  return [title('バックアップから複製復元'), card(note('既存データは上書きされません。親シリーズと作品セットを複製します。'), labeled('制作室のバックアップZIPを選ぶ', file), preview, box)];
+}
+
+export function settings() {
+  return [title('設定'), card(heading('診断'), note('保存の状態を調べたり、保存失敗時の操作を試したりできます。'),
+    link('保存診断を開く', routes.diagnostics))];
 }
 
 export function diagnostics(snapshot, commands) {

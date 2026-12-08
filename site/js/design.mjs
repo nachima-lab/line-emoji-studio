@@ -1,0 +1,175 @@
+import { designFields, seriesFields, now, requireValue } from './model.mjs';
+
+export const designLabels = {
+  phrase: '文言', motif: 'モチーフ', usageScene: '使用場面', composition: '構図',
+  poseMovement: 'ポーズ・動き', expression: '表情', direction: '向き', mainColor: 'メインカラー',
+  subColor: 'サブカラー', decoration: '小物・装飾', text: '文字', textPosition: '文字位置',
+  textSizePolicy: '文字サイズ方針', required: '必須要素', ng: 'NG要素', priority: '最優先ポイント',
+  complete: '設計完成', noText: '文字なし'
+};
+const seriesKeys = Object.keys(seriesFields);
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const textValue = value => value?.trim() ? value : '該当なし';
+export const hasDesign = work => work.designs.some(item =>
+  item.complete || item.noText || designFields.some(key => item[key]?.trim()));
+
+function parse(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error('JSONの構文エラー — ' + error.message + '\nコードブロック（```json や ```）を外し、JSON本体を貼り付けてください。');
+  }
+}
+
+function readFields(value, keys, label) {
+  requireValue(record(value), label + '：項目を含むオブジェクトが必要です。');
+  const errors = [];
+  for (const key of keys) {
+    if (!Object.hasOwn(value, key)) errors.push(key + ' がありません');
+    else if (value[key] === null) errors.push(key + ' が null です');
+    else if (typeof value[key] !== 'string') errors.push(key + ' は文字列で入力してください');
+    else if (!value[key].trim()) errors.push(key + ' が空文字です');
+  }
+  requireValue(!errors.length, errors.map(error => label + '：' + error + '。').join('\n'));
+  return Object.fromEntries(keys.map(key => [key, value[key]]));
+}
+
+export function parseDesign(text, work) {
+  const data = parse(text);
+  requireValue(record(data), 'トップレベルに series、set、emojis を持つJSONを貼り付けてください。');
+  const missing = ['series', 'set', 'emojis'].filter(key => !Object.hasOwn(data, key));
+  requireValue(!missing.length, 'トップレベルに不足しています — ' + missing.join('、')
+    + '。絵文字・スタンプとも配列キーは emojis です。');
+  const series = readFields(data.series, seriesKeys, 'series');
+  const set = readFields(data.set, ['name'], 'set');
+  requireValue(Number.isInteger(data.set.count), 'set.count に現在のセットの個数を数値で指定してください。');
+  requireValue(data.set.count === work.count, '個数が一致しません。set.count は ' + data.set.count + '、現在のセットは ' + work.count + ' 個です。');
+  requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
+  const existing = new Set(work.designs.map(item => item.number));
+  const seen = new Set();
+  const errors = [];
+  const emojis = [];
+  for (const [index, input] of data.emojis.entries()) {
+    const number = input?.number;
+    const label = typeof number === 'string' ? number : 'emojis の ' + (index + 1) + ' 件目';
+    try {
+      const fields = readFields(input, ['number', ...designFields], label);
+      requireValue(/^\d{3}$/.test(number), label + '：番号は「001」のような3桁文字列で入力してください。');
+      requireValue(+number >= 1 && +number <= work.count && existing.has(number), label + '：番号がこのセットの範囲外です。');
+      requireValue(!seen.has(number), label + '：番号が重複しています。');
+      seen.add(number);
+      emojis.push(fields);
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
+  requireValue(!errors.length, errors.join('\n') + '\n未入力の欄は「該当なし」等で入力してください。');
+  const omitted = work.designs.filter(item => !seen.has(item.number)).map(item => item.number);
+  requireValue(hasDesign(work) || !omitted.length, '初回取込では全番号が必要です。不足番号 — ' + omitted.join('、'));
+  return { series, set: { ...set, count: work.count }, emojis };
+}
+
+export function designDocument(series, work, selected = null) {
+  const fields = (source, keys) => Object.fromEntries(keys.map(key => [key, textValue(source[key])]));
+  return {
+    series: fields(series.settings, seriesKeys),
+    set: { name: work.name, count: work.count },
+    emojis: work.designs.filter(item => !selected || selected.has(item.number))
+      .map(item => ({ number: item.number, ...fields(item, designFields) }))
+  };
+}
+
+export function differences(before, after) {
+  return Object.entries(after).filter(([key, value]) => before[key] !== value)
+    .map(([key, to]) => ({ key, from: before[key], to }));
+}
+
+export function appendDesignChange(item, edits, source, editSession) {
+  const changes = differences(item, edits);
+  if (!changes.length) return item;
+  const history = [...(item.history ?? [])];
+  const last = history.at(-1);
+  if (editSession && last?.editSession === editSession && last.changes.length === 1 && changes.length === 1) {
+    changes[0].from = history.pop().changes[0].from;
+  }
+  if (changes.some(change => change.from !== change.to)) {
+    history.push({ at: now(), source, changes, ...(editSession ? { editSession } : {}) });
+  }
+  return { ...item, ...edits, history };
+}
+
+const noTextFrom = text => /^(?:文字\s*(?:なし|無し|ナシ|不要)|テキスト\s*(?:なし|無し)|no\s*text)[。.]?$/i
+  .test(text.normalize('NFKC').trim());
+
+export function previewDesign(text, series, work) {
+  const incoming = parseDesign(text, work);
+  const byNumber = new Map(work.designs.map(item => [item.number, item]));
+  return {
+    series, work,
+    seriesChanges: differences(series.settings, incoming.series),
+    setChanges: differences(work, { name: incoming.set.name }),
+    groups: incoming.emojis.map(({ number, ...values }) => {
+      const item = byNumber.get(number);
+      const inferred = noTextFrom(values.text);
+      const edits = { ...values };
+      // A legacy text value declaring no text also updates the explicit flag.
+      if (inferred || noTextFrom(item.text)) edits.noText = inferred;
+      return { number, changes: differences(item, edits) };
+    })
+  };
+}
+
+export function applyDesign(plan, keeps) {
+  const accepted = (changes, group) => Object.fromEntries(changes
+    .filter(change => !keeps.has(group + ':' + change.key)).map(change => [change.key, change.to]));
+  const groups = new Map(plan.groups.map(group => [group.number, group.changes]));
+  const seriesEdits = accepted(plan.seriesChanges, 'series');
+  let series = plan.series;
+  if (Object.keys(seriesEdits).length) {
+    series = { ...series, settings: { ...series.settings, ...seriesEdits }, updatedAt: now() };
+    if (Object.hasOwn(seriesEdits, 'name')) delete series.draftName;
+  }
+  const designs = plan.work.designs.map(item => {
+    if (!groups.has(item.number)) return item;
+    const changes = groups.get(item.number);
+    const edits = accepted(changes, item.number);
+    return appendDesignChange(item, { ...edits, complete: true }, 'import');
+  });
+  const workEdits = accepted(plan.setChanges, 'set');
+  const work = Object.keys(workEdits).length || designs.some((item, i) => item !== plan.work.designs[i])
+    ? { ...plan.work, ...workEdits, designs, updatedAt: now() } : plan.work;
+  return { series, work };
+}
+
+export function parseSeriesPaste(text) {
+  const cleaned = text.trim().replace(/^```(?:json|text)?\s*\n([\s\S]*?)\n```$/i, '$1').trim();
+  if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+    const data = parse(cleaned);
+    const values = record(data?.series) ? data.series : data;
+    requireValue(record(values), '13項目を含むJSON、または「項目名：内容」のテキストを貼り付けてください。');
+    const result = {};
+    for (const key of seriesKeys) {
+      if (!Object.hasOwn(values, key)) continue;
+      requireValue(typeof values[key] === 'string', seriesFields[key] + 'は文字列で入力してください。');
+      result[key] = values[key];
+    }
+    requireValue(Object.keys(result).length, '共通設定13項目のキーが見つかりません。');
+    return result;
+  }
+  const names = new Map(Object.entries(seriesFields).flatMap(([key, label]) => [[key, key], [label, key]]));
+  const values = {};
+  let current;
+  for (const line of cleaned.split(/\r?\n/)) {
+    const plain = line.replace(/\*\*/g, '').replace(/^\s*(?:#+\s+|[-*・]\s*|\d+[.)、]\s*)?/, '');
+    const [, label, value] = plain.match(/^([^：:]+)[：:]\s*(.*)$/) ?? [];
+    const key = names.get(label?.trim()) ?? names.get(plain.trim());
+    if (key) {
+      current = key;
+      values[key] = value ?? '';
+    } else if (current) {
+      values[current] += '\n' + line;
+    }
+  }
+  requireValue(Object.keys(values).length, '項目が見つかりません。「シリーズ名：名前」のように13項目の欄名を付けるか、JSONを貼り付けてください。');
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]));
+}

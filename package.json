@@ -7,7 +7,7 @@
   "name": "line-emoji-studio",
   "version": "0.1.0",
   "scripts": {
-    "test": "node --test --test-isolation=none test/unit.test.mjs",
+    "test": "node --test --test-isolation=none test/*.test.mjs",
     "test:browser": "playwright test"
   },
   "private": true

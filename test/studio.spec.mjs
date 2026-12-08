@@ -1,5 +1,5 @@
 import { test, expect, chromium, webkit } from 'playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -115,7 +115,8 @@ test('書き出し・ZIPプレビュー・複製復元・不正ZIPの理由表�
 
 test('診断失敗が再読み込み後に残り再試行で保存完了', async ({ page }) => {
   await addSeries(page);
-  await page.getByRole('link', { name: '保存診断' }).click();
+  await page.getByRole('link', { name: '設定', exact: true }).click();
+  await page.getByRole('link', { name: '保存診断を開く' }).click();
   await page.getByRole('button', { name: '保存失敗を再現する' }).click();
   await expect(page.locator('#save-status')).toHaveAttribute('data-state', 'failed');
   await expect(page.locator('#save-text')).toContainText('診断用に書き込みを中断');
@@ -171,4 +172,232 @@ test('入力直後の再読み込みで最新の変更を回復する', async ({
   });
   await expect(page.getByLabel('その他の共通ルール')).toHaveValue('貼り付け直後の長文\n'.repeat(80));
   await saved(page);
+});
+
+const readFixture = name => readFile(new URL('./fixtures/' + name, import.meta.url));
+async function downloadBytes(page, name) {
+  const next = page.waitForEvent('download');
+  await page.getByRole('button', { name, exact: true }).click();
+  const download = await next;
+  return { filename: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+}
+async function importJSON(page, json) {
+  await page.getByRole('link', { name: '設計JSONを取り込む' }).click();
+  await page.getByLabel('設計JSONの貼り付け').fill(json);
+  await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+}
+
+for (const [kind, fixture, count] of [['絵文字', 'emoji-24.json', 24], ['スタンプ', 'sticker-8.json', 8]]) {
+  test(kind + ' 全件取込、差分の履歴、JSON書き出し往復', async ({ page }) => {
+    await addSeries(page, kind);
+    await addWork(page);
+    const data = await readFixture(fixture);
+    const initial = JSON.parse(data);
+    const partial = { ...initial, emojis: initial.emojis.slice(0, 1) };
+    await importJSON(page, JSON.stringify(partial));
+    await expect(main(page).getByRole('alert')).toContainText('不足番号 — 002');
+    if (kind === 'スタンプ') {
+      for (const [bad, reason] of [
+        ['```json\n{}\n```', 'コードブロック'],
+        [JSON.stringify({ series: initial.series, set: initial.set, stickers: [] }), '配列キーは emojis'],
+        [JSON.stringify({ ...initial, emojis: [{ ...initial.emojis[0], number: '009' }] }), '009：番号がこのセットの範囲外'],
+        [JSON.stringify({ ...initial, emojis: [{ ...initial.emojis[0], mainColor: '' }] }), '001：mainColor が空文字']
+      ]) {
+        await page.getByLabel('設計JSONの貼り付け').fill(bad);
+        await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+        await expect(main(page).getByRole('alert')).toContainText(reason);
+      }
+    }
+    await page.getByLabel('設計JSONの貼り付け').fill(data.toString());
+    await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+    await expect(main(page).getByText(count + '件が更新対象です。')).toBeVisible();
+    await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+    await expect(main(page).getByText(count + '件を完成扱いに更新しました。')).toBeVisible();
+    await page.getByRole('link', { name: '作品セットに戻る' }).click();
+    await expect(main(page).getByText('個別設計 ' + count + '/' + count, { exact: true })).toBeVisible();
+    await expect(main(page).locator('.design-list .complete')).toHaveCount(count);
+    await main(page).locator('.design-list a').first().click();
+    await page.getByText('この番号の変更履歴（日時・変更前後）').click();
+    await expect(main(page).getByRole('heading', { name: /JSON取込/ })).toBeVisible();
+    await expect(main(page).getByText('変更後 — 検証001', { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: '作品セットに戻る' }).click();
+    await page.getByRole('link', { name: '設計JSONを書き出す' }).click();
+    const { filename, bytes } = await downloadBytes(page, '全番号の設計JSONをファイル保存');
+    expect(filename).toContain('検証作品');
+    expect(JSON.parse(bytes)).toEqual(initial);
+    await page.getByRole('link', { name: '作品セットに戻る' }).click();
+    await importJSON(page, bytes.toString());
+    await expect(main(page).getByText('001 の差分（0項目）')).toBeVisible();
+  });
+}
+
+test('手動編集と下書きを保持し、再取込で項目ごとに反映を選べる', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async value => { window.clipboardValue = value; }
+    } });
+  });
+  await addSeries(page, 'スタンプ');
+  const seriesUrl = page.url();
+  await expect(page.getByRole('button', { name: /をコピー$/ })).toHaveCount(13);
+  await page.getByLabel('絵柄', { exact: true }).fill('手描き');
+  await page.getByRole('button', { name: '絵柄をコピー' }).click();
+  expect(await page.evaluate(() => window.clipboardValue)).toBe('手描き');
+  await addWork(page);
+  const workUrl = page.url();
+  await page.getByRole('link', { name: '001 の設計を編集' }).click();
+  await expect(main(page).locator('textarea')).toHaveCount(16);
+  await page.getByLabel('文言', { exact: true }).fill('手動入力');
+  await page.getByLabel('この画像の設計を完成にする').check();
+  await page.getByLabel('文字なし', { exact: true }).check();
+  await expect(page.getByRole('button', { name: '保存を再試行する' })).toBeHidden();
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await expect(main(page).getByText('手動入力', { exact: false })).toBeVisible();
+  const incoming = JSON.parse(await readFixture('sticker-8.json'));
+  incoming.emojis = incoming.emojis.slice(0, 1);
+  incoming.series.name = '入力側のシリーズ';
+  incoming.set.name = '入力側の作品';
+  await importJSON(page, JSON.stringify(incoming));
+  await expect(main(page).getByText('その他 7 件はそのまま保持', { exact: false })).toBeVisible();
+  const pasteUrl = page.url();
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await expect(page.locator('#notice')).toBeHidden();
+  await page.goto(pasteUrl);
+  await expect(page.getByLabel('設計JSONの貼り付け')).toHaveValue(JSON.stringify(incoming));
+  await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+  await expect(main(page).getByLabel('シリーズ名の反映方法')).toHaveValue('keep');
+  await expect(main(page).getByLabel('作品セット名の反映方法')).toHaveValue('keep');
+  await main(page).getByText('001 の差分', { exact: false }).click();
+  await page.getByLabel('文言の反映方法').selectOption('keep');
+  await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+  await expect(main(page).getByText('3項目を保持しました。', { exact: false })).toBeVisible();
+  await page.goto(seriesUrl);
+  await page.getByLabel('色', { exact: true }).fill('別のシリーズ共通色');
+  await saved(page);
+  await page.goto(workUrl);
+  await main(page).locator('.design-list a').first().click();
+  await expect(page.getByLabel('文言', { exact: true })).toHaveValue('手動入力');
+  await expect(page.getByLabel('メインカラー')).toHaveValue('#E74C3C');
+  await expect(page.getByLabel('この画像の設計を完成にする')).toBeChecked();
+  await expect(page.getByLabel('文字なし', { exact: true })).toBeChecked();
+  await page.getByText('この番号の変更履歴（日時・変更前後）').click();
+  await expect(main(page).getByRole('heading', { name: /手動編集/ })).toHaveCount(3);
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await main(page).locator('.design-list a').nth(1).click();
+  await expect(page.getByLabel('文言', { exact: true })).toHaveValue('');
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await page.getByRole('link', { name: '設計JSONを書き出す' }).click();
+  await page.getByRole('button', { name: '全番号の設計JSONをコピー' }).click();
+  expect(JSON.parse(await page.evaluate(() => window.clipboardValue)).emojis).toHaveLength(8);
+  await page.getByText('番号を選んで部分コピー').click();
+  await page.getByLabel('001', { exact: true }).check();
+  await page.getByRole('button', { name: '選んだ番号のJSONをコピー' }).click();
+  const payload = JSON.parse(await page.evaluate(() => window.clipboardValue));
+  expect(payload.emojis.map(item => item.number)).toEqual(['001']);
+  expect(payload.emojis[0].phrase).toBe('手動入力');
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  const { bytes } = await downloadBytes(page, 'バックアップZIPを書き出す');
+  const zip = await JSZip.loadAsync(bytes);
+  const manifest = JSON.parse(await zip.file('design.json').async('string'));
+  expect(manifest.work.designs[0].history.map(entry => entry.source)).toEqual(['manual', 'manual', 'manual', 'import']);
+});
+
+// WebKit's ephemeral Linux test context cannot persist IndexedDB Blobs. A fresh
+// persistent profile exercises the same storage mode as a normal Safari tab.
+const referenceTest = test.extend({
+  page: async ({ browserName, page }, use, info) => {
+    if (browserName !== 'webkit') return use(page);
+    const profile = await mkdtemp(join(tmpdir(), 'line-studio-reference-'));
+    const { baseURL, viewport, isMobile, hasTouch, userAgent } = info.project.use;
+    let context;
+    try {
+      context = await webkit.launchPersistentContext(profile, { baseURL, viewport, isMobile, hasTouch, userAgent });
+      await use(context.pages()[0]);
+    } finally {
+      await context?.close();
+      await rm(profile, { recursive: true, force: true });
+    }
+  }
+});
+referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像のZIP互換', async ({ page }) => {
+  await page.goto('./');
+  await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
+  await main(page).getByText('ChatGPTの出力を13項目へ反映').click();
+  await page.getByLabel('共通設定の貼り付け').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
+  await page.getByRole('button', { name: '共通設定の差分を確認する' }).click();
+  await expect(main(page).getByText('変更後 — 初期設定')).toBeVisible();
+  await page.getByRole('button', { name: '確認した内容を13項目へ反映する' }).click();
+  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('初期設定');
+  await main(page).getByText('ChatGPTの出力を13項目へ反映').click();
+  await page.getByLabel('共通設定の貼り付け').fill('{"style":"更新した絵柄"}');
+  await page.getByRole('button', { name: '共通設定の差分を確認する' }).click();
+  await page.getByRole('button', { name: '確認した内容を13項目へ反映する' }).click();
+  await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('更新した絵柄');
+  const seriesUrl = page.url();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN47mPzHwAF/AJviMASPQAAAABJRU5ErkJggg==', 'base64');
+  const file = name => ({ name, mimeType: 'image/png', buffer: png });
+  await page.getByLabel('キャラクター基本設計').fill('小さな鳥\n赤い羽');
+  await page.getByLabel('シリーズの基本の主役').selectOption('character');
+  await page.getByRole('combobox', { name: '参照画像の役割', exact: true }).first().selectOption('character');
+  await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('series.png'));
+  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
+  await page.getByRole('button', { name: '参照シートを拡大する' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: '拡大表示を閉じる' }).click();
+  await page.getByLabel('差し替える画像を選ぶ').setInputFiles(file('series-replacement.png'));
+  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
+  await addWork(page);
+  const workUrl = page.url();
+  await page.getByLabel('作品セットの主役').selectOption('text');
+  await page.getByLabel('使う参照シート').selectOption('work');
+  await page.getByLabel('参照画像から何をそろえるか').selectOption('character');
+  await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('work.png'));
+  await expect(main(page).getByText('参照シートを保存しました。')).toBeVisible();
+  const { bytes } = await downloadBytes(page, 'バックアップZIPを書き出す');
+  const zip = await JSZip.loadAsync(bytes);
+  const manifest = JSON.parse(await zip.file('design.json').async('string'));
+  expect(manifest.schemaVersion).toBe(1);
+  expect(manifest.series.characterDesign.text).toBe('小さな鳥\n赤い羽');
+  expect(manifest.series.protagonist).toBe('character');
+  expect(manifest.series.referenceRole).toBe('character');
+  expect(manifest.work.protagonist).toBe('text');
+  expect(manifest.work.referenceMode).toBe('work');
+  expect(manifest.work.referenceRole).toBe('character');
+  expect(manifest.images.map(image => image.metadata.name)).toEqual(['series-replacement.png', 'work.png']);
+  for (const image of manifest.images) expect(await zip.file(image.originalFile).async('nodebuffer')).toEqual(png);
+  for (const url of [workUrl, seriesUrl]) {
+    await page.goto(url);
+    await page.getByRole('button', { name: '参照シートの削除を確認する' }).click();
+    await page.getByRole('button', { name: '参照シートを削除する', exact: true }).click();
+    await expect(main(page).getByText('参照シートを削除しました。')).toBeVisible();
+    await expect(page.getByLabel('登録する画像を選ぶ')).toBeVisible();
+  }
+});
+
+test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async ({ page }) => {
+  const bytes = await readFixture('phase-0-v1.zip');
+  const zip = await JSZip.loadAsync(bytes);
+  const { series, work } = JSON.parse(await zip.file('design.json').async('string'));
+  await page.goto('./');
+  await main(page).getByRole('link', { name: '絵文字を作る' }).waitFor();
+  await page.evaluate(({ series, work }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open('line-emoji-studio', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['series', 'works'], 'readwrite');
+      tx.objectStore('series').add(series);
+      tx.objectStore('works').add(work);
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }), { series, work });
+  await page.goto('./#/sticker/' + series.id + '/' + work.id);
+  await page.reload();
+  await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await expect(main(page).getByText('既存データは上書きされません。', { exact: false })).toBeVisible();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'phase-0-v1.zip', mimeType: 'application/zip', buffer: bytes });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
 });
