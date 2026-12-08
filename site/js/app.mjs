@@ -1,9 +1,11 @@
-import { createSeries, createWork, now, kinds, requireValue } from './model.mjs';
+import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
 import { openDatabase, repository } from './db.mjs';
 import { createSaveQueue } from './save.mjs';
 import { exportBackup, inspectBackup, duplicateBackup } from './backup.mjs';
 import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
+import { appendDesignChange, previewDesign, applyDesign } from './design.mjs';
+import { itemEditor, importView, exportView } from './design-views.mjs';
 
 const page = document.querySelector('#page');
 const crumbs = document.querySelector('#breadcrumbs');
@@ -19,7 +21,9 @@ const journal = {
   removeItem: key => localStorage.removeItem(prefix + key)
 };
 
-function announce(text) {
+let noticeRoute;
+function announce(text, route = location.hash) {
+  noticeRoute = route;
   notice.textContent = text;
   notice.hidden = !text;
 }
@@ -28,10 +32,10 @@ function showSave({ state, lastSaved, failure, journalError }) {
   status.dataset.state = state;
   const labels = {
     saved: lastSaved ? '保存済み（' + new Date(lastSaved).toLocaleString('ja-JP') + '）' : '未保存の変更はありません',
-    saving: '保存中', dirty: '未保存の変更あり', failed: '保存失敗 — ' + failure
+    saving: '保存中…', dirty: '保存中…（端末への反映待ち）', failed: '保存失敗 — ' + failure
   };
   saveText.textContent = [labels[state], journalError].filter(Boolean).join(' ');
-  retry.hidden = !['failed', 'dirty'].includes(state);
+  retry.hidden = state !== 'failed';
   backupLink.hidden = state !== 'failed';
 }
 
@@ -41,6 +45,22 @@ async function start() {
   const tables = Object.fromEntries(Object.entries(snapshot).map(([store, rows]) =>
     [store, new Map(rows.map(row => [row.id, row]))]));
   let busy = false;
+  const drafts = new Map();
+  const unsafeDrafts = new Set();
+  const previewUrls = new Set();
+  let journalWarning;
+  let saveState;
+  function updateSave() {
+    if (!saveState) return;
+    showSave({ ...saveState, journalError: [journalWarning, unsafeDrafts.size
+      ? '貼り付けの下書きを端末に記録できません。タブを閉じる前に内容を控えてください。' : ''].filter(Boolean).join(' ') });
+  }
+  addEventListener('beforeunload', event => {
+    if ((saveState?.state !== 'saved' && journalWarning) || unsafeDrafts.size) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
 
   const marker = tables.meta.get('lastWrite')?.time;
   let completedAt;
@@ -48,7 +68,11 @@ async function start() {
     const completed = JSON.parse(journal.getItem('completed') || 'null');
     if (marker && completed?.marker === marker) completedAt = completed.at;
   } catch {}
-  const queue = createSaveQueue({ repo, journal, notify: showSave, committedAt: completedAt });
+  const queue = createSaveQueue({ repo, journal, notify: state => {
+    saveState = state;
+    journalWarning = state.journalError;
+    updateSave();
+  }, committedAt: completedAt });
   queue.recover(apply, snapshot);
 
   function apply(store, row) {
@@ -63,7 +87,7 @@ async function start() {
   }
 
   function go(route, text) {
-    announce(text);
+    announce(text, route);
     if (location.hash === route) render();
     else location.hash = route;
   }
@@ -109,6 +133,103 @@ async function start() {
         if (key === 'name') delete updated.draftName;
         stage('series', updated);
       }
+    },
+    applySeriesSettings(id, values) {
+      const row = tables.series.get(id);
+      requireValue(!Object.hasOwn(values, 'name') || values.name.trim(), 'シリーズ名を入力してください。');
+      if (!Object.keys(values).length) return;
+      const updated = { ...row, settings: { ...row.settings, ...values }, updatedAt: now() };
+      if (Object.hasOwn(values, 'name')) delete updated.draftName;
+      stage('series', updated);
+    },
+    editDesign(workId, itemId, key, value, editSession) {
+      const work = tables.works.get(workId);
+      const item = work.designs.find(design => design.id === itemId);
+      const revised = appendDesignChange(item, { [key]: value }, 'manual', editSession);
+      if (revised !== item) stage('works', { ...work, updatedAt: now(),
+        designs: work.designs.map(design => design.id === itemId ? revised : design) });
+      return revised;
+    },
+    getDraft(key) {
+      if (drafts.has(key)) return drafts.get(key);
+      try { return journal.getItem('draft:' + key) ?? ''; }
+      catch { return ''; }
+    },
+    setDraft(key, text) {
+      drafts.set(key, text);
+      try {
+        if (text) journal.setItem('draft:' + key, text);
+        else journal.removeItem('draft:' + key);
+        unsafeDrafts.delete(key);
+      } catch {
+        if (text) unsafeDrafts.add(key);
+        else unsafeDrafts.delete(key);
+      }
+      updateSave();
+    },
+    previewImport(workId, text) {
+      const work = tables.works.get(workId);
+      return previewDesign(text, tables.series.get(work.seriesId), work);
+    },
+    async applyImport(plan, keeps) {
+      requireValue(!busy, '別の保存操作の完了後にもう一度お試しください。');
+      requireValue(tables.series.get(plan.series.id) === plan.series && tables.works.get(plan.work.id) === plan.work,
+        '確認後に作品またはシリーズが更新されました。内容を確認し直してください。');
+      const { series, work } = applyDesign(plan, keeps);
+      const changes = {};
+      if (series !== plan.series) changes.series = [series];
+      if (work !== plan.work) changes.works = [work];
+      if (!Object.keys(changes).length) return !queue.isPending();
+      queue.stageBatch(changes);
+      for (const [store, rows] of Object.entries(changes)) apply(store, rows[0]);
+      return queue.drain();
+    },
+    editReferenceSettings(scope, id, key, value) {
+      const row = tables[scope].get(id);
+      const next = key === 'characterDesign' ? { ...row.characterDesign, text: value } : value;
+      if (key === 'characterDesign' ? row.characterDesign?.text === value : row[key] === value) return;
+      stage(scope, { ...row, [key]: next, updatedAt: now() });
+    },
+    referenceImage(scope, id) {
+      const row = tables[scope].get(id);
+      return row.imageIds.map(imageId => tables.images.get(imageId)).find(image => image?.role === 'reference');
+    },
+    previewUrl(blob) {
+      const url = URL.createObjectURL(blob);
+      previewUrls.add(url);
+      return url;
+    },
+    async saveReferenceImage(scope, id, file) {
+      await exclusive(async () => {
+        const row = tables[scope].get(id);
+        const old = commands.referenceImage(scope, id);
+        if (!file && !old) return;
+        const images = old ? [{ id: old.id, deleted: true }] : [];
+        const imageIds = row.imageIds.filter(imageId => imageId !== old?.id);
+        if (file) {
+          requireValue(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(file.type),
+            'PNG、JPEG、WebP、GIF、AVIFの画像を選んでください。');
+          // Materialize file-picker bytes before IndexedDB takes ownership of the blob.
+          const original = new Blob([await file.arrayBuffer()], { type: file.type });
+          const objectUrl = URL.createObjectURL(original);
+          const image = new Image();
+          try {
+            image.src = objectUrl;
+            await image.decode();
+          } catch {
+            throw new Error('画像を読み込めませんでした。ファイル形式と内容を確認してください。');
+          } finally {
+            URL.revokeObjectURL(objectUrl);
+          }
+          const record = createImage(scope === 'series' ? row.id : row.seriesId, {
+            workId: scope === 'series' ? null : row.id, role: 'reference', original,
+            metadata: { name: file.name, width: image.naturalWidth, height: image.naturalHeight }
+          });
+          images.push(record);
+          imageIds.unshift(record.id);
+        }
+        await commitNow({ [scope]: [{ ...row, imageIds, updatedAt: now() }], images });
+      });
     },
     async addWork(series, values) {
       series = tables.series.get(series.id);
@@ -164,6 +285,9 @@ async function start() {
   };
 
   function render() {
+    for (const url of previewUrls) URL.revokeObjectURL(url);
+    previewUrls.clear();
+    if (location.hash !== noticeRoute) announce('');
     const route = readRoute();
     const series = tables.series.get(route.seriesId);
     const work = tables.works.get(route.workId);
@@ -171,6 +295,9 @@ async function start() {
     const chain = [views.el('a', { href: routes.home }, 'ホーム')];
     if (route.type) chain.push(views.el('a', { href: routes.series(route.type) }, kinds[route.type]));
     if (series && series.type === route.type) chain.push(views.el('a', { href: routes.detail(series) }, series.settings.name || 'シリーズ'));
+    const validWork = series?.type === route.type && work?.seriesId === series?.id && work;
+    if (validWork && route.page !== 'work') chain.push(views.el('a', { href: routes.work(work) }, work.name));
+    if (route.page === 'diagnostics') chain.push(views.el('a', { href: routes.settings }, '設定'));
     crumbs.replaceChildren(...chain.flatMap((item, i) => i ? [' › ', item] : [item]));
 
     let content;
@@ -178,13 +305,25 @@ async function start() {
       case 'home': content = views.home(); break;
       case 'works': content = views.allWorks(works); break;
       case 'restore': content = views.restore(commands); break;
+      case 'settings': content = views.settings(); break;
       case 'diagnostics': content = views.diagnostics(Object.fromEntries(Object.entries(tables).map(([key, table]) => [key, [...table.values()]])), commands); break;
       case 'series': content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type), commands); break;
       case 'detail':
         if (series?.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete);
         break;
       case 'work':
-        if (series?.type === route.type && work?.seriesId === series.id) content = views.workDetail(work, commands);
+        if (validWork) content = views.workDetail(work, series, commands);
+        break;
+      case 'design': {
+        const item = validWork && work.designs.find(item => item.number === route.number);
+        if (item) content = itemEditor(work, item, commands);
+        break;
+      }
+      case 'import':
+        if (validWork) content = importView(work, commands);
+        break;
+      case 'export':
+        if (validWork) content = exportView(series, work);
         break;
     }
     page.replaceChildren(...(content ?? [views.el('h1', {}, '画面が見つかりません'), views.el('a', { href: routes.home }, 'ホームへ戻る')]).filter(Boolean));

@@ -1,14 +1,24 @@
 export const routes = {
   home: '#/', series: type => '#/' + type, detail: row => '#/' + row.type + '/' + row.id,
   work: row => '#/' + row.type + '/' + row.seriesId + '/' + row.id,
-  all: '#/works', restore: '#/restore', diagnostics: '#/diagnostics'
+  item: (row, number) => routes.work(row) + '/design/' + number,
+  import: row => routes.work(row) + '/import',
+  export: row => routes.work(row) + '/export',
+  settings: '#/settings', all: '#/works', restore: '#/restore', diagnostics: '#/diagnostics'
 };
 export function readRoute() {
   const [path, query] = location.hash.split('?');
   const parts = path.replace(/^#\/?/, '').split('/');
-  const [page, seriesId, workId] = parts;
-  if (parts.length > 3) return { page: 'missing' };
+  const [page, seriesId, workId, subpage, number] = parts;
+  if (parts.length > 3) {
+    if (['emoji', 'sticker'].includes(page) && seriesId && workId &&
+      ((parts.length === 4 && ['import', 'export'].includes(subpage)) ||
+        (parts.length === 5 && subpage === 'design' && /^\d{3}$/.test(number)))) {
+      return { page: subpage, type: page, seriesId, workId, number };
+    }
+    return { page: 'missing' };
+  }
   if (['emoji', 'sticker'].includes(page)) return { page: workId ? 'work' : seriesId ? 'detail' : 'series', type: page, seriesId, workId, confirmDelete: query === 'delete' };
-  if (parts.length === 1 && ['', 'works', 'restore', 'diagnostics'].includes(page)) return { page: page || 'home' };
+  if (parts.length === 1 && ['', 'works', 'restore', 'settings', 'diagnostics'].includes(page)) return { page: page || 'home' };
   return { page: 'missing' };
 }
