@@ -374,3 +374,118 @@ imageTest('余白からずれた境界を検出し、8・16・24セルの初期�
     expect(count).toBeGreaterThanOrEqual(8);
   }
 });
+
+imageTest('調整中の固定プレビュー、ドラッグの保存、位置リセットと共通の取り消し', async ({ browserName, profile: { page, context } }) => {
+  imageTest.setTimeout(90000);
+  await makeSet(page, false, '絵文字');
+  await loose(page);
+  await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles([
+    file('001.png', testPng()), file('002.png', testPng({ width: 100 }))
+  ]);
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(main(page).getByText('2件の判定が完了しました。')).toBeVisible();
+  await expect(page.getByText('OK 0件／要修正 0件／未確認 2件')).toBeVisible();
+  const first = numberCard(page, '001');
+  await first.getByRole('button', { name: 'OKにする', exact: true }).click();
+  await expect(page.getByText('OK 1件／要修正 0件／未確認 1件')).toBeVisible();
+  await numberCard(page, '002').getByRole('button', { name: '要修正にする', exact: true }).click();
+  await expect(page.getByText('OK 1件／要修正 1件／未確認 0件')).toBeVisible();
+  await first.getByRole('link', { name: 'この画像を調整' }).click();
+
+  const reset = page.getByRole('button', { name: '最初の位置に戻す' });
+  const adjustUndo = page.locator('section').filter({ has: page.getByRole('heading', { name: '提出PNGの位置と大きさ' }) }).getByRole('button', { name: '元に戻す', exact: true });
+  const plane = page.locator('.image-gesture-plane');
+  const image = page.getByAltText('提出用PNGのプレビュー');
+  const preview = page.locator('.image-adjust-preview');
+  const motion = page.locator('.image-motion');
+  await expect(reset).toBeDisabled();
+  await expect(adjustUndo).toBeDisabled();
+  await expect(page.getByLabel('表示サイズ')).toHaveValue('small');
+  await page.getByLabel('表示サイズ').selectOption('real');
+  await expect.poll(() => plane.evaluate(node => node.clientWidth)).toBe(180);
+  await page.getByLabel('表示サイズ').selectOption('small');
+  await page.getByLabel('プレビュー背景').selectOption('chat');
+  await expect(preview.locator('.image-preview')).toHaveClass(/image-chat/);
+  await expect(image).toHaveAttribute('src', /^blob:/);
+  await saved(page);
+  await page.evaluate(() => {
+    // The app begins exactly one write on release and none during pointer moves.
+    const transaction = IDBDatabase.prototype.transaction;
+    window.adjustWrites = 0;
+    IDBDatabase.prototype.transaction = function(stores, mode) {
+      if (mode === 'readwrite') window.adjustWrites++;
+      return transaction.apply(this, arguments);
+    };
+  });
+
+  const up = page.getByRole('button', { name: '上に移動' });
+  await up.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  async function visibleTogether(control) {
+    const buttonBox = await control.boundingBox();
+    const previewBox = await preview.boundingBox();
+    expect(previewBox.y).toBeGreaterThanOrEqual(0);
+    expect(previewBox.y + previewBox.height).toBeLessThanOrEqual(buttonBox.y + 1);
+    expect(buttonBox.y + buttonBox.height).toBeLessThan(page.viewportSize().height);
+  }
+  await visibleTogether(up);
+  const pngBefore = await image.getAttribute('src');
+  const bounds = await plane.boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, { steps: 4 });
+  await expect(motion).toBeVisible();
+  await expect(image).toHaveAttribute('src', pngBefore);
+  expect(await page.evaluate(() => window.adjustWrites)).toBe(0);
+  await page.mouse.up();
+  await expect(motion).toBeHidden();
+  await expect(image).not.toHaveAttribute('src', pngBefore);
+  await expect(page.getByText(/原画換算 X 10\.83px \/ Y 0px/)).toBeVisible();
+  await saved(page);
+  expect(await page.evaluate(() => window.adjustWrites)).toBe(1);
+  await up.click();
+  await expect(page.getByText(/原画換算 X 10\.83px \/ Y -4px/)).toBeVisible();
+  await adjustUndo.click();
+  await expect(page.getByText(/原画換算 X 10\.83px \/ Y 0px/)).toBeVisible();
+  if (browserName === 'chromium') {
+    await saved(page);
+    const cdp = await context.newCDPSession(page);
+    const bounds = await plane.boundingBox();
+    const cx = Math.round(bounds.x + bounds.width / 2), cy = Math.round(bounds.y + bounds.height / 2);
+    const points = offset => [{ x: cx - offset, y: cy, id: 1 }, { x: cx + offset, y: cy, id: 2 }];
+    const writes = await page.evaluate(() => window.adjustWrites);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(10) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(15) });
+    await expect(motion).toBeVisible();
+    await expect.poll(() => motion.locator('img').evaluate(node => node.style.transform)).toContain('scale(1.5)');
+    expect(await page.evaluate(() => window.adjustWrites)).toBe(writes);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.getByText(/倍率 1\.50倍/)).toBeVisible();
+    await expect(motion).toBeHidden();
+    await saved(page);
+    expect(await page.evaluate(() => window.adjustWrites)).toBe(writes + 1);
+    await adjustUndo.click();
+    await expect(page.getByText(/倍率 1\.00倍/)).toBeVisible();
+    await cdp.detach();
+  }
+  await page.getByRole('button', { name: '倍率を上げる' }).click();
+  await expect(page.getByText(/倍率 1\.05倍/)).toBeVisible();
+  await reset.click();
+  await expect(page.getByText(/倍率 1\.00倍.*原画換算 X 0px \/ Y 0px/)).toBeVisible();
+  await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
+  await expect(reset).toBeDisabled();
+
+  const crop = page.locator('details').filter({ has: page.getByText('原画の切り出し枠を調整', { exact: true }) });
+  await crop.locator('summary').click();
+  const shrink = crop.getByRole('button', { name: '枠を狭める' });
+  await shrink.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await visibleTogether(shrink);
+  await shrink.click();
+  await expect(page.getByText(/原画切り出し 4, 4 \/ 88×88px/)).toBeVisible();
+  await crop.getByRole('button', { name: '元に戻す', exact: true }).click();
+  await expect(page.getByText(/原画切り出し 0, 0 \/ 96×96px/)).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(page.getByText(/倍率 1\.00倍.*原画換算 X 0px \/ Y 0px/)).toBeVisible();
+});

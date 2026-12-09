@@ -22,7 +22,7 @@ async function readImage(blob) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive }, progress = () => {}) {
   progress('画像を読み込んでいます…');
   const image = await readImage(blob);
   try {
@@ -33,7 +33,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
         return await renderCell(rendered, type, { scale: 1, x: 0, y: 0, transparent: false, threshold: 255 }, accessory);
       } finally { rendered.close?.(); }
     }
-    if (!layout) return { ...await renderCell(image, type, settings, accessory), width: image.width, height: image.height };
+    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
     const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -56,7 +56,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
   }
 }
 
-async function renderCell(image, type, settings, accessory) {
+async function renderCell(image, type, settings, accessory, interactive = false) {
   const crop = cropWithin(settings.crop, image.width, image.height);
   // Cap working raster memory without changing the stored source crop coordinates.
   const sample = Math.min(1, 2400 / Math.max(crop.w, crop.h));
@@ -123,7 +123,17 @@ async function renderCell(image, type, settings, accessory) {
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
   const hash = !blank && globalThis.crypto?.subtle
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixelsOut.data)), byte => byte.toString(16).padStart(2, '0')).join('') : null;
+  let motionImage;
+  if (interactive) {
+    // Keep the uncut foreground available so a drag can bring clipped pixels back into view.
+    const ratio = Math.min(1, 512 / Math.max(box.w, box.h));
+    const motion = canvas(Math.max(1, Math.round(box.w * ratio)), Math.max(1, Math.round(box.h * ratio)));
+    const brush = motion.getContext('2d');
+    brush.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, motion.width, motion.height);
+    motionImage = await encodePNG(brush.getImageData(0, 0, motion.width, motion.height).data, motion.width, motion.height);
+    motion.width = motion.height = 1;
+  }
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, ...(motionImage ? { motionImage } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }

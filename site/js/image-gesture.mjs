@@ -1,0 +1,107 @@
+import { placement } from './image-pixels.mjs';
+
+const rounded = value => Math.round(value * 100) / 100;
+export const clampScale = scale => Math.min(3, Math.max(.2, rounded(scale)));
+
+export function dragPosition(type, frame, settings, dx, dy, ratio) {
+  const moved = (offset, delta) => rounded(offset + delta / (ratio * frame.fit));
+  if (type !== 'sticker') return { x: moved(settings.x, dx), y: moved(settings.y, dy) };
+  // Start from the visible placement, including when an older value exceeds the margin.
+  function axis(total, size, visible, delta, saved) {
+    if (!delta) return saved;
+    const center = (total - size) / 2;
+    const max = Math.max(0, (center - frame.margin) / frame.fit);
+    return rounded(Math.max(-max, Math.min(max, moved((visible - center) / frame.fit, delta))));
+  }
+  return { x: axis(frame.width, frame.w, frame.x, dx, settings.x), y: axis(frame.height, frame.h, frame.y, dy, settings.y) };
+}
+
+export function imageGesture(plane, image, layer, art, type, read, commit) {
+  const pointers = new Map();
+  let gesture;
+  let animation;
+  const position = event => ({ x: event.clientX, y: event.clientY });
+  function distance() {
+    const [a, b] = pointers.values();
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  function hide() {
+    layer.hidden = true;
+    image.style.visibility = '';
+  }
+
+  function shown(frame, active) {
+    const scale = frame.scale / active.frame.scale;
+    art.style.transform = 'translate3d(' + (frame.x - active.frame.x) * active.ratio + 'px,'
+      + (frame.y - active.frame.y) * active.ratio + 'px,0) scale(' + scale + ')';
+    layer.hidden = false;
+    image.style.visibility = 'hidden';
+  }
+
+  function calculate() {
+    const { frame, ratio, pinch, start, settings } = gesture;
+    const [location] = pointers.values();
+    if (pinch) return { scale: clampScale(gesture.base.scale * distance() / pinch), x: gesture.base.x, y: gesture.base.y };
+    if (location.x === start.x && location.y === start.y) return {};
+    return dragPosition(type, frame, settings, location.x - start.x, location.y - start.y, ratio);
+  }
+
+  function paint(patch) {
+    const { frame, settings } = gesture;
+    shown(placement(type, { w: frame.w / frame.scale, h: frame.h / frame.scale }, { ...settings, ...patch }), gesture);
+  }
+
+  function reset() {
+    cancelAnimationFrame(animation);
+    animation = 0;
+    const ids = [...pointers.keys()];
+    pointers.clear();
+    for (const id of ids) if (plane.hasPointerCapture(id)) plane.releasePointerCapture(id);
+    gesture = undefined;
+  }
+
+  plane.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || pointers.size >= 2) return;
+    if (!gesture) {
+      const state = read();
+      if (!state || !art.complete || !art.naturalWidth) return;
+      gesture = { ...state, start: position(event), ratio: plane.clientWidth / state.frame.width };
+    }
+    // Freeze any drag already in progress before starting the pinch.
+    const base = pointers.size ? { ...gesture.settings, ...calculate() } : null;
+    plane.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, position(event));
+    if (base) {
+      gesture.base = base;
+      gesture.pinch = Math.max(1, distance());
+    }
+  });
+
+  plane.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, position(event));
+    if (!animation) animation = requestAnimationFrame(() => {
+      animation = 0;
+      if (gesture) paint(calculate());
+    });
+  });
+
+  plane.addEventListener('pointerup', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, position(event));
+    const patch = calculate();
+    paint(patch);
+    reset();
+    if (!commit(patch)) hide();
+  });
+
+  function cancel(event) {
+    if (!pointers.has(event.pointerId)) return;
+    reset();
+    hide();
+  }
+  plane.addEventListener('pointercancel', cancel);
+  plane.addEventListener('lostpointercapture', cancel);
+  return hide;
+}

@@ -116,3 +116,29 @@ dialog::backdrop { background: #172a26aa; }
 .eraser-viewport { max-height: 45vh; overflow: auto; }
 .eraser-surface canvas { touch-action: none; }
 .brush-cursor { position: absolute; border: 2px solid #df2828; background: #df282829; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }
+
+.image-adjust-preview {
+  position: sticky;
+  top: calc(env(safe-area-inset-top) + var(--save-status-height, 2.5rem));
+  z-index: 1;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  padding: .25rem;
+}
+.image-adjust-workspace button, .image-adjust-workspace summary { scroll-margin-block-start: 14rem; }
+.image-adjust-display label { margin: 0; }
+.image-adjust-preview .image-preview { padding: 0; overflow-x: auto; justify-items: safe center; }
+.image-gesture-plane {
+  position: relative;
+  overflow: hidden;
+  width: var(--png-width, 180px);
+  aspect-ratio: var(--png-aspect, 1);
+  touch-action: none;
+  user-select: none;
+}
+.image-gesture-plane.image-small { width: min(100%, calc(var(--png-width, 180px) * .4)); }
+.image-gesture-plane > img { display: block; width: 100%; height: 100%; }
+.image-gesture-plane > img.image-small { width: 100%; height: 100%; }
+.image-motion { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.image-motion img { position: absolute; transform-origin: top left; will-change: transform; }

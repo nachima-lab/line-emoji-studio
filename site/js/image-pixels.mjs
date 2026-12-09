@@ -66,7 +66,7 @@ export function placement(type, source, settings) {
     x = Math.min(width - margin - w, Math.max(margin, x));
     y = Math.min(height - margin - h, Math.max(margin, y));
   }
-  return { width, height, margin, x, y, w, h, scale };
+  return { width, height, margin, x, y, w, h, scale, fit };
 }
 
 export function scanOutput(data, width, height) {

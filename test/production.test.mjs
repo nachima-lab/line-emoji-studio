@@ -1,3 +1,4 @@
+import { dragPosition } from '../site/js/image-gesture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -135,4 +136,13 @@ test('40件を8件ずつに分け、残数・1枚指定・旧配置を扱う', (
   assert.deepEqual(batchFor({ ...work, imageBatch: legacy }).sheets[0], { numbers: legacy.numbers, cols: 1, rows: 4 });
   work.designs[0].imageId = 'registered';
   assert.equal(batchFor(work, 'all', true).numbers[0], '002');
+});
+
+test('ドラッグの座標換算は縮小表示と倍率に対応し、スタンプは表示位置から余白内で動く', () => {
+  const settings = { ...defaultFrame, x: 4, y: -5, scale: 1.5 };
+  const frame = placement('emoji', { w: 100, h: 100 }, settings);
+  assert.deepEqual(dragPosition('emoji', frame, settings, 18, -9, .5), { x: 24, y: -15 });
+  const old = { ...defaultFrame, x: 300 };
+  const stamp = placement('sticker', { w: 20, h: 300 }, old);
+  assert.deepEqual(dragPosition('sticker', stamp, old, -4, 0, .5), { x: 158.4, y: 0 });
 });

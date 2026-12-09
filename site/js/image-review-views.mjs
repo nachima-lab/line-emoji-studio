@@ -1,3 +1,4 @@
+import { clampScale, imageGesture } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
 import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, reviseFrame, reviewImage } from './production.mjs';
@@ -17,10 +18,8 @@ function judgment(result, duplicate = []) {
 }
 
 const rounded = value => Math.round(value * 100) / 100;
-function saveSettings(commands, work, number, patch, result) {
-  commands.changeFrames(work.id, [number], () => patch);
-  result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
-}
+const geometry = ({ x, y, scale, crop }) => ({ x, y, scale, crop: crop ?? null });
+const sameGeometry = (left, right) => JSON.stringify(geometry(left)) === JSON.stringify(geometry(right));
 
 export function imageEditor(series, work, item, commands, runtime) {
   const source = commands.getImage(item.imageId);
@@ -30,30 +29,51 @@ export function imageEditor(series, work, item, commands, runtime) {
   const numbers = el('p', {});
   const checks = el('div');
   const image = el('img', { alt: '提出用PNGのプレビュー', draggable: 'false' });
-  const surface = el('div', { class: 'image-preview image-checker' }, image);
+  const art = el('img', { alt: '', draggable: 'false' });
+  const motionLayer = el('div', { class: 'image-motion', hidden: '', 'aria-hidden': 'true' }, art);
+  const plane = el('div', { class: 'image-gesture-plane' }, image, motionLayer);
+  const surface = el('div', { class: 'image-preview image-checker' }, plane);
   const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
-  const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, 'real');
+  const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, matchMedia('(max-width: 600px)').matches ? 'small' : 'real');
+  function applySize(value) {
+    plane.classList.toggle('image-small', value === 'small');
+    image.classList.toggle('image-small', value === 'small');
+  }
+  applySize(size.querySelector('select').value);
   let sequence = 0;
   let previewTimer;
   let preview;
   let previewUrl;
-  let pixelRatio = 1;
-  const pointers = new Map();
-  let pinch;
+  let motionUrl;
   let persistAssessment = false;
+  const undoStack = [];
   const current = () => commands.getWork(work.id).designs.find(row => row.number === item.number);
-  function change(patch) {
+  function rememberGeometry(before, after) {
+    if (sameGeometry(before, after)) return;
+    undoStack.push(geometry(before));
+    if (undoStack.length > 8) undoStack.shift();
+  }
+  function change(patch, { remember = true, saveAssessment = true } = {}) {
+    const before = settingsFor(current());
+    const after = { ...before, ...patch };
+    if (Object.keys(patch).every(key => JSON.stringify(before[key] ?? null) === JSON.stringify(after[key] ?? null))) return false;
     try {
-      saveSettings(commands, work, item.number, patch, result);
-      persistAssessment = true;
+      commands.changeFrames(work.id, [item.number], () => patch);
+      if (remember) rememberGeometry(before, after);
+      result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
+      updateAdjustmentControls();
+      persistAssessment = saveAssessment;
       preview = null;
       clearTimeout(previewTimer);
       void schedule();
-    } catch (error) { message(box, error); }
+      return true;
+    } catch (error) { message(box, error); return false; }
   }
+  const stopMotion = imageGesture(plane, image, motionLayer, art, work.type, () =>
+    preview && { frame: preview.frame, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
   function adjust(key, delta) {
     const settings = settingsFor(current());
-    const value = key === 'scale' ? Math.min(3, Math.max(.2, rounded(settings.scale + delta))) : settings[key] + delta;
+    const value = key === 'scale' ? clampScale(settings.scale + delta) : rounded(settings[key] + delta);
     if (value === settings[key]) { result.textContent = '倍率の調整範囲は0.2〜3倍です。'; return; }
     change({ [key]: value });
   }
@@ -66,25 +86,52 @@ export function imageEditor(series, work, item, commands, runtime) {
     try {
       if (!source?.original) throw new Error('原画が見つかりません。画像制作から差し替えてください。');
       const settings = settingsFor(current());
-      const rendered = await runtime.run({ blob: source.original, type: work.type, settings },
+      const rendered = await runtime.run({ blob: source.original, type: work.type, settings, interactive: true },
         text => { if (token === sequence) progress.textContent = text; });
       if (token !== sequence || !surface.isConnected) return;
+      const newUrl = runtime.url(rendered.png);
+      const newMotionUrl = runtime.url(rendered.motionImage);
+      try {
+        // Decode before replacing the transient drag layer to avoid a return jump.
+        await Promise.all([newUrl, newMotionUrl].map(async url => {
+          const loaded = new Image();
+          loaded.src = url;
+          await loaded.decode();
+        }));
+      } catch (error) {
+        runtime.release(newUrl);
+        runtime.release(newMotionUrl);
+        throw error;
+      }
+      if (token !== sequence || !surface.isConnected) {
+        runtime.release(newUrl);
+        runtime.release(newMotionUrl);
+        return;
+      }
+      if (previewUrl) runtime.release(previewUrl);
+      if (motionUrl) runtime.release(motionUrl);
+      previewUrl = newUrl;
+      motionUrl = newMotionUrl;
+      image.src = previewUrl;
+      art.src = motionUrl;
+      const { frame, crop } = rendered;
+      const sizeNote = frame.width + '×' + frame.height + 'px';
+      numbers.textContent = '倍率 ' + settings.scale.toFixed(2) + '倍・提出上の位置 X ' + rounded(frame.x) + 'px / Y ' + rounded(frame.y)
+        + 'px・サイズ ' + rounded(frame.w) + '×' + rounded(frame.h) + 'px（提出枠 ' + sizeNote + '）'
+        + '・原画換算 X ' + settings.x + 'px / Y ' + settings.y + 'px'
+        + '・原画切り出し ' + crop.x + ', ' + crop.y + ' / ' + crop.w + '×' + crop.h + 'px';
+      plane.style.setProperty('--png-width', frame.width + 'px');
+      plane.style.setProperty('--png-aspect', frame.width + ' / ' + frame.height);
+      for (const [key, value] of Object.entries({ left: frame.x / frame.width, top: frame.y / frame.height,
+        width: frame.w / frame.width, height: frame.h / frame.height })) art.style[key] = value * 100 + '%';
+      const insetX = frame.margin / frame.width * 100 + '%', insetY = frame.margin / frame.height * 100 + '%';
+      motionLayer.style.clipPath = 'inset(' + insetY + ' ' + insetX + ')';
+      stopMotion();
       preview = rendered;
       if (persistAssessment) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
         persistAssessment = false;
       }
-      if (previewUrl) runtime.release(previewUrl);
-      previewUrl = runtime.url(rendered.png);
-      image.src = previewUrl;
-      const { frame, crop } = rendered;
-      pixelRatio = frame.scale;
-      const sizeNote = frame.width + '×' + frame.height + 'px';
-      numbers.textContent = '倍率 ' + settings.scale.toFixed(2) + '倍・提出上の位置 X ' + rounded(frame.x) + 'px / Y ' + rounded(frame.y)
-        + 'px・サイズ ' + rounded(frame.w) + '×' + rounded(frame.h) + 'px（提出枠 ' + sizeNote + '）'
-        + '・原画切り出し ' + crop.x + ', ' + crop.y + ' / ' + crop.w + '×' + crop.h + 'px';
-      image.style.setProperty('--png-width', frame.width + 'px');
-      image.style.setProperty('--png-height', frame.height + 'px');
       checks.replaceChildren(...[judgment(rendered.result)].filter(Boolean));
       progress.textContent = '提出用PNGのプレビューを更新しました。';
       if (frame.margin && (settings.scale > 1.16 || Math.abs(settings.x) + Math.abs(settings.y) > 0)) {
@@ -94,6 +141,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       controls();
     } catch (error) {
       if (token !== sequence || !surface.isConnected) return;
+      stopMotion();
       image.removeAttribute('src');
       checks.replaceChildren(judgment({ error: error.message }));
       progress.textContent = '';
@@ -102,35 +150,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     }
   }
   options.addEventListener('change', event => { surface.className = 'image-preview image-' + event.target.value; });
-  size.addEventListener('change', event => { image.classList.toggle('image-small', event.target.value === 'small'); });
-  function distance() {
-    const [a, b] = pointers.values();
-    return Math.hypot(a.x - b.x, a.y - b.y);
-  }
-  image.addEventListener('pointerdown', event => {
-    if (!preview || pointers.size >= 2) return;
-    image.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pointers.size === 2) pinch = Math.max(1, distance());
-  });
-  image.addEventListener('pointermove', event => {
-    if (pinch && pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  });
-  image.addEventListener('pointerup', event => {
-    const start = pointers.get(event.pointerId);
-    if (!start || !preview) return;
-    const settings = settingsFor(current());
-    if (pinch && pointers.size === 2) {
-      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      change({ scale: Math.max(.2, Math.min(3, rounded(settings.scale * distance() / pinch))) });
-    } else if (!pinch) {
-      const ratio = image.clientWidth / preview.frame.width * pixelRatio;
-      change({ x: rounded(settings.x + (event.clientX - start.x) / ratio), y: rounded(settings.y + (event.clientY - start.y) / ratio) });
-    }
-    pointers.clear();
-    pinch = undefined;
-  });
-  image.addEventListener('pointercancel', () => { pointers.clear(); pinch = undefined; });
+  size.addEventListener('change', event => applySize(event.target.value));
   image.addEventListener('wheel', event => {
     if (!event.ctrlKey) return;
     event.preventDefault();
@@ -138,7 +158,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   }, { passive: false });
 
   function cropChange(direction) {
-    const old = preview?.crop ?? settingsFor(current()).crop;
+    const old = settingsFor(current()).crop;
     const maxW = preview?.width ?? source?.metadata.width;
     const maxH = preview?.height ?? source?.metadata.height;
     if (!maxW || !maxH) { result.textContent = '原画を読み込んでから切り出しを変更してください。'; return; }
@@ -190,7 +210,10 @@ export function imageEditor(series, work, item, commands, runtime) {
   }
   const step = select('移動の刻み', 'moveStep', { 4: '細かく（4px）', 16: '大きく（16px）' }, 4);
   async function saveTool(patch) {
+    const before = settingsFor(current());
     await commands.commitImageEdit(work.id, item.number, row => reviseFrame(row, patch));
+    rememberGeometry(before, settingsFor(current()));
+    updateAdjustmentControls();
     result.textContent = '画像の調整を保存しました。';
     preview = null;
     persistAssessment = true;
@@ -233,22 +256,42 @@ export function imageEditor(series, work, item, commands, runtime) {
     reviewResult.replaceChildren(reviewState, labeled('要修正メモ（任意）', memo),
       actions(button('この画像をOKにする', event => mark('ok', event)), button('この画像を要修正にする', event => mark('fix', event))));
   }
+  const resetPosition = button('最初の位置に戻す', () => {
+    change({ x: 0, y: 0, scale: 1 });
+  });
+  function undoAdjustment() {
+    const prior = undoStack.at(-1);
+    if (prior && change(prior, { remember: false })) undoStack.pop();
+    updateAdjustmentControls();
+  }
+  const undo = button('元に戻す', undoAdjustment);
+  const cropUndo = button('元に戻す', undoAdjustment);
+  function updateAdjustmentControls() {
+    resetPosition.disabled = initialPosition(current());
+    undo.disabled = cropUndo.disabled = !undoStack.length;
+    reviewState.textContent = '確認状態 — ' + (reviewLabels[current().imageReview] ?? '未確認');
+  }
+  updateAdjustmentControls();
   controls();
   queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
+  const cropControls = el('details', {}, el('summary', {}, '原画の切り出し枠を調整'),
+    note('原画内の切り出し枠を4pxずつ動かすか、広げたり狭めたりできます。'),
+    actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
+      .map(([label, direction]) => button(label, () => cropChange(direction)))),
+    actions(button('切り出し枠を取込時に戻す', () => change({ crop: item.imageProduction?.sourceCrop ?? null })),
+      cropUndo));
   return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
     actions(position > 0 ? navigate(neighbors[position - 1]) : null, position < neighbors.length - 1 ? navigate(neighbors[position + 1]) : null),
-    card(surface, numbers, options, size, progress, checks, box),
+    el('div', { class: 'image-adjust-workspace' },
+      el('div', { class: 'image-adjust-preview' }, surface),
+      card(heading('提出PNGの位置と大きさ'), el('div', { class: 'image-layout image-adjust-display' }, options, size), step,
+        actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
+          ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) =>
+          button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
+        actions(resetPosition, undo), result, progress, box),
+      card(cropControls), numbers, checks),
     actions(recrop ? button('元のシートから切り出し直す', recrop.open) : null,
-      eraser ? button('不要な映り込みを消す', eraser.open) : null),
-    recrop?.dialog, eraser?.dialog,
-    card(heading('提出PNGの位置と大きさ'), note('上下左右は原画換算です。画像のドラッグでも移動できます。'), step,
-      actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
-        ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) => button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
-      result),
-    el('details', {}, el('summary', {}, '原画の切り出し枠を調整'), note('原画内の切り出し枠を4pxずつ動かすか、広げたり狭めたりできます。'),
-      actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
-        .map(([label, direction]) => button(label, () => cropChange(direction)))),
-      button('切り出し枠を取込時に戻す', () => change({ crop: item.imageProduction?.sourceCrop ?? null }))),
+      eraser ? button('不要な映り込みを消す', eraser.open) : null), recrop?.dialog, eraser?.dialog,
     el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
       labeled('白背景を透過する', transparent), labeled('白を消すしきい値（128〜255）', threshold),
       button('透過を初期値でやり直す', () => {
@@ -272,6 +315,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   const progress = el('p', { role: 'status' });
   const box = errorBox();
   const counts = el('p', {});
+  const reviewCounts = el('p', { role: 'status' });
   const selectionPanel = el('section');
   const images = el('div', { class: 'review-grid' });
   const onlyFix = el('input', { type: 'checkbox', onchange: () => draw() });
@@ -284,6 +328,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   function updateCounts() {
     const stats = imageCounts(workNow());
     counts.textContent = '画像 ' + stats.registered + '/' + work.count + '・OK ' + stats.ok + '/' + work.count;
+    const fix = workNow().designs.filter(item => item.imageId && item.imageReview === 'fix').length;
+    reviewCounts.textContent = 'OK ' + stats.ok + '件／要修正 ' + fix + '件／未確認 ' + (stats.registered - stats.ok - fix) + '件';
   }
   function duplicates(number, output) {
     const hash = output?.result?.hash;
@@ -529,7 +575,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   });
   draw();
   queueMicrotask(() => { if (images.isConnected && registered.length) void scan(registered); });
-  return [title('画像確認と完成イメージ'), counts,
+  return [title('画像確認と完成イメージ'), counts, reviewCounts,
     registered.length ? card(note('番号順に提出用PNGを並べています。各番号の判定を見て、調整や確認を進めます。'),
       actions(enlarge, toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
         button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),

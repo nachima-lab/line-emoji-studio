@@ -18,6 +18,9 @@ import { submissionView, publicationView, tagsView } from './submission-views.mj
 const page = document.querySelector('#page');
 const crumbs = document.querySelector('#breadcrumbs');
 const status = document.querySelector('#save-status');
+new ResizeObserver(() => {
+  page.style.setProperty('--save-status-height', status.offsetHeight + 'px');
+}).observe(status);
 const saveText = document.querySelector('#save-text');
 const notice = document.querySelector('#notice');
 const noticeMessage = document.querySelector('#notice-message');
