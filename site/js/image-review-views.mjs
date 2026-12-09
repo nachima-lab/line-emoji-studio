@@ -197,7 +197,8 @@ export function imageEditor(series, work, item, commands, runtime) {
     clearTimeout(previewTimer);
     void schedule(true);
   }
-  const recrop = item.imageProduction?.sourceCrop && source?.original
+  const sheetSource = (item.imageProduction?.input ?? item.imageProduction?.origin) === 'sheet';
+  const recrop = sheetSource && item.imageProduction?.sourceCrop && source?.original
     ? recropTool(source, item.imageProduction.sourceCrop, crop => saveTool({ crop })) : null;
   const eraser = source?.original ? eraserTool(source, () => settingsFor(current()), strokes => saveTool({ strokes })) : null;
   const consultation = el('details', {}, el('summary', {}, '個別設計を見直す'));

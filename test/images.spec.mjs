@@ -247,8 +247,8 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
   data.set.count = 40;
   data.emojis = Array.from({ length: 40 }, (_, i) => ({ ...data.emojis[i % 8], number: String(i + 1).padStart(3, '0') }));
-  await openPanel(page, 'ChatGPTの答えを取り込む（設計JSONからシリーズと作品を作る）');
-  await page.getByLabel('新規企画の設計JSON').fill(JSON.stringify(data));
+  await openPanel(page, 'ChatGPTの答えを取り込む');
+  await page.getByLabel('相談の答えを貼り付ける').fill(JSON.stringify(data));
   await page.getByRole('button', { name: '設計JSONからシリーズと作品セットを作る' }).click();
   await expect(page.getByText('個別設計 40/40')).toBeVisible();
   const workUrl = page.url();

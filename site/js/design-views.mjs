@@ -23,7 +23,7 @@ function choices(changes, group, labels, keeps) {
   }));
 }
 
-export function seriesPaste(key, getValues, apply, commands) {
+export function seriesPaste(key, getValues, apply, commands, importWork) {
   const field = el('textarea', { rows: '5', autocapitalize: 'off', spellcheck: 'false' });
   const box = errorBox();
   const result = el('p', { role: 'status' });
@@ -32,6 +32,17 @@ export function seriesPaste(key, getValues, apply, commands) {
   return el('details', {}, el('summary', {}, 'ChatGPTの答えを取り込む'),
     note('JSON、または「シリーズ名：名前」のように欄名を付けたテキストを貼り付けます。含まれる欄だけを反映できます。'),
     labeled('相談の答えを貼り付ける', field),
+    importWork ? note('企画相談で作った設計JSONは、シリーズと作品セットを一緒に作れます。') : null,
+    importWork ? button('設計JSONからシリーズと作品セットを作る', async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      message(box);
+      try {
+        await importWork(field.value);
+        commands.setDraft(key, '');
+      } catch (error) { message(box, error); }
+      finally { control.disabled = false; }
+    }) : null,
     button('決めごとの変更を確認する', () => {
       preview.replaceChildren();
       message(box);
@@ -50,7 +61,6 @@ export function seriesPaste(key, getValues, apply, commands) {
               }
               apply(Object.fromEntries(diff.map(({ key, to }) => [key, to])));
               commands.setDraft(key, '');
-              if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
               field.value = '';
               preview.replaceChildren();
               result.textContent = diff.length + '項目を入力欄に反映しました。';
@@ -155,6 +165,7 @@ export function importView(work, commands, targetNumber) {
             preview.replaceChildren();
             if (saved) {
               commands.setDraft(key, '');
+              if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
               field.value = '';
             }
             result.textContent = plan.groups.length + '件を完成扱いに更新しました。' + keeps.size
