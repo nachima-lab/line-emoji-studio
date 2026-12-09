@@ -50,6 +50,7 @@ export function seriesPaste(key, getValues, apply, commands) {
               }
               apply(Object.fromEntries(diff.map(({ key, to }) => [key, to])));
               commands.setDraft(key, '');
+              if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
               field.value = '';
               preview.replaceChildren();
               result.textContent = diff.length + '項目を入力欄に反映しました。';
@@ -112,14 +113,15 @@ export function itemEditor(work, item, commands) {
     actions(link('作品セットに戻る', routes.work(work)))];
 }
 
-export function importView(work, commands) {
-  const key = 'import:' + work.id;
+export function importView(work, commands, targetNumber) {
+  const key = 'import:' + work.id + (targetNumber ? ':' + targetNumber : '');
   const field = el('textarea', { rows: '10', autocapitalize: 'off', spellcheck: 'false' });
   const box = errorBox();
   const result = el('p', { role: 'status' });
   const preview = el('section', { 'aria-label': '取込確認' });
   bindDraft(field, key, commands, () => { preview.replaceChildren(); message(box); });
   return [title('設計JSONを取り込む'), card(
+    targetNumber ? note(targetNumber + ' のみ更新します。シリーズの決めごとと他の番号は保持します。') : null,
     note(work.name + '・' + work.count + '個。series、set、emojis を含むJSONを貼り付けてください。'),
     note('初回は全番号が必要です。一括更新では更新する番号だけを含め、省略した番号は保持できます。空文字・null は使わず「該当なし」等を入力してください。'),
     note(hasDesign(work) ? 'このセットは部分更新できます。' : 'このセットの初回取込には ' + work.count + ' 件が必要です。'),
@@ -129,6 +131,13 @@ export function importView(work, commands) {
       result.textContent = '';
       try {
         const plan = commands.previewImport(work.id, field.value);
+        if (targetNumber && (plan.groups.length !== 1 || plan.groups[0].number !== targetNumber)) {
+          throw new Error(targetNumber + ' の設計だけを含むJSONを貼り付けてください。');
+        }
+        if (targetNumber) {
+          plan.seriesChanges = [];
+          plan.setChanges = [];
+        }
         const keeps = new Set();
         if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
         if (plan.setChanges.length) keeps.add('set:name');
@@ -161,7 +170,7 @@ export function importView(work, commands) {
             group.changes.length ? choices(group.changes, group.number, designLabels, keeps) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),
           note('更新対象の番号は完成扱いになります。差分は各番号を開くと選択できます。'), confirm);
       } catch (error) { message(box, error); }
-    }, 'primary'), box, result), preview, actions(link('作品セットに戻る', routes.work(work)))];
+    }, 'primary'), box, result), preview, actions(targetNumber ? link('画像調整に戻る', routes.image(work, targetNumber)) : link('作品セットに戻る', routes.work(work)))];
 }
 
 export function exportView(series, work) {

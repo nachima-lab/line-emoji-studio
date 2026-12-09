@@ -44,10 +44,33 @@ export function testPng({ cols = 1, rows = 1, blank = -1, width = 96 * cols, hei
     pngChunk('IDAT', deflateSync(raster, { level: large ? 0 : 6 })), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
+// Two illustrations per row. The true gutter is around x=126 rather than x=100.
+export function shiftedSheet({ touches = false } = {}) {
+  const width = 200, height = 120;
+  const stride = width * 4 + 1;
+  const raster = Buffer.alloc(stride * height, 255);
+  for (let y = 0; y < height; y++) {
+    raster[y * stride] = 0;
+    for (let x = 0; x < width; x++) {
+      const colored = y > (touches ? -1 : 12) && y < 102 && ((x >= 10 && x <= 115) || (x >= 137 && x <= 192));
+      if (colored) raster.fill(45, y * stride + 1 + x * 4, y * stride + 4 + x * 4);
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(raster)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const directory = process.argv[2] || '/tmp/studio-phase2-fixtures';
   await mkdir(directory, { recursive: true });
   for (const [name, image] of Object.entries({
+    'sheet-shifted-2x1.png': shiftedSheet(),
+    'sheet-shifted-touching-2x1.png': shiftedSheet({ touches: true }),
     'sheet-4x2.png': testPng({ cols: 4, rows: 2 }),
     'sheet-transparent-cell-8.png': testPng({ cols: 4, rows: 2, blank: 7 }),
     '001.png': testPng(),

@@ -1,4 +1,4 @@
-import { foreground, cropWithin, sheetCell, placement, scanOutput } from './image-pixels.mjs';
+import { foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
 import { encodePNG } from './image-png.mjs';
 
 function canvas(width, height) {
@@ -36,10 +36,17 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
     if (!layout) return { ...await renderCell(image, type, settings, accessory), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
+    const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
+    const sample = canvas(Math.max(cols, Math.round(image.width * ratio)), Math.max(rows, Math.round(image.height * ratio)));
+    const context = sample.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, sample.width, sample.height);
+    const crops = sheetCrops(context.getImageData(0, 0, sample.width, sample.height).data,
+      sample.width, sample.height, cols, rows, image.width, image.height, settings.threshold);
+    sample.width = sample.height = 1;
     const cells = [];
     for (let i = 0; i < cols * rows; i++) {
       progress('セル ' + (i + 1) + '/' + (cols * rows) + ' を確認しています…');
-      const crop = sheetCell(image.width, image.height, cols, rows, i);
+      const crop = crops[i];
       if (typeof document !== 'undefined') await new Promise(resolve => setTimeout(resolve, 0));
       cells.push({ crop, ...await renderCell(image, type, { ...settings, crop }) });
     }
@@ -59,7 +66,13 @@ async function renderCell(image, type, settings, accessory) {
   context.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, sw, sh);
   const pixels = context.getImageData(0, 0, sw, sh);
   const originalScan = scanOutput(pixels.data, sw, sh);
-  const bounds = foreground(pixels.data, sw, sh, settings);
+  let bounds = foreground(pixels.data, sw, sh, settings);
+  if (settings.strokes?.length) {
+    const mask = canvas(sw, sh);
+    applyStrokes(pixels.data, mask.getContext('2d', { willReadFrequently: true }), settings.strokes, crop, sw, sh);
+    mask.width = mask.height = 1;
+    bounds = foreground(pixels.data, sw, sh, { transparent: false, threshold: settings.transparent ? 256 : settings.threshold });
+  }
   context.putImageData(pixels, 0, 0);
   const box = settings.transparent && bounds ? bounds : { x: 0, y: 0, w: sw, h: sh };
   const frame = placement(type, { w: box.w / sample, h: box.h / sample }, settings);

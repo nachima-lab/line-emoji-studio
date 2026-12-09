@@ -9,17 +9,36 @@ export const imageCounts = work => ({
 export const defaultFrame = { scale: 1, x: 0, y: 0, threshold: 242, transparent: true };
 export const settingsFor = item => ({ ...defaultFrame, ...item.imageProduction?.settings });
 
-export function batchFor(work, count = work.imageBatch?.count ?? 8, next = false) {
-  const complete = work.designs.filter(item => item.complete);
-  const eligible = complete.filter(item => !item.imageId);
-  const retained = work.imageBatch?.numbers ?? [];
-  const targets = !next && retained.length && retained.every(number => complete.some(item => item.number === number))
-    ? retained : (eligible.length ? eligible : complete).slice(0, count).map(item => item.number);
-  const cols = Math.min(4, targets.length || 1);
-  return { count, numbers: targets,
-    cols: work.imageBatch?.cols ?? cols,
-    rows: work.imageBatch?.rows ?? Math.max(1, Math.ceil(targets.length / cols)) };
+export const batchCounts = [4, 8, 12, 16, 24, 32, 40];
+export const sheetCapacity = { 4: [2, 2], 8: [4, 2], 12: [4, 3], 16: [4, 4], 24: [4, 6], 32: [4, 8], 40: [5, 8] };
+export function layoutFor(count) {
+  const [cols, rows] = sheetCapacity[batchCounts.find(size => size >= count) ?? 40];
+  return { cols, rows };
 }
+
+export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = false, single = false) {
+  const completed = work.designs.filter(item => item.complete);
+  const saved = work.imageBatch;
+  if (!regroup && saved?.sheets?.length) return saved;
+  if (!regroup && saved?.numbers?.length && saved.numbers.length <= 8
+    && saved.numbers.every(number => completed.some(item => item.number === number))) {
+    return { ...saved, sheets: [{ numbers: saved.numbers, cols: saved.cols, rows: saved.rows }] };
+  }
+  const eligible = completed.filter(item => !item.imageId).sort((a,b) => a.number.localeCompare(b.number));
+  const numbers = eligible.slice(0, count === 'all' ? undefined : count).map(item => item.number);
+  const sheets = [];
+  const step = single ? Math.max(1, numbers.length) : 8;
+  for (let i = 0; i < numbers.length; i += step) {
+    const part = numbers.slice(i, i + step);
+    sheets.push({ numbers: part, ...layoutFor(part.length) });
+  }
+  return { count, numbers, sheets, ...layoutFor(Math.min(numbers.length, step)) };
+}
+export const sheetLabel = (sheet, index) => 'シート' + (index + 1) + '（' + sheet.numbers[0] + '〜' + sheet.numbers.at(-1) + '）';
+export const initialPosition = item => {
+  const { scale, x, y } = settingsFor(item);
+  return scale === 1 && x === 0 && y === 0;
+};
 
 export function imagePrompt(series, work, numbers, layout, corrections = false) {
   const role = work.protagonist === 'inherit' ? series.protagonist : work.protagonist;
@@ -28,7 +47,7 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
       '）を別途添付します。' + (work.referenceRole === 'character' ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
   const header = [corrections ? '次の番号の画像を作り直してください。' : 'LINE用の画像を生成してください。',
     layout.cols + '列×' + layout.rows + '行。左上から右へ、次の行へ進み、指定番号の順に配置してください。',
-    '均等なセルのシート1枚とし、背景は白。セルの外にはみ出さず、番号ラベルやグリッド線は描かないでください。余るセルは無地の白にしてください。',
+    '背景は全面同じ色（白または透明）にしてください。各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
     work.type === 'emoji' ? '絵文字は余白なし寄りで、セルの画像いっぱいに描いてください。' : 'スタンプは周囲に約10pxの余白を空けてください。',
     '主役 — ' + (protagonists[role] ?? '未設定'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
     ...Object.entries(seriesFields).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
@@ -105,14 +124,14 @@ export function reviseFrame(item, changes) {
   } };
 }
 
-export function reviewImage(item, to, result, manual = false) {
+export function reviewImage(item, to, result, manual = false, memo) {
   requireValue(item.imageId, '画像が登録されていません。');
   if (to === 'ok') {
     requireValue(!result?.blank, '全面透明または空白の画像はOKにできません。調整するか差し替えてください。');
     requireValue(result && !result.error || manual, '判定を再試行するか、画像を目視で確認してください。');
   }
   result ??= item.imageProduction?.result;
-  if (item.imageReview === to && item.imageProduction?.result === result) return item;
-  return { ...item, imageReview: to, imageProduction: { ...item.imageProduction, result,
+  if (item.imageReview === to && item.imageProduction?.result === result && memo === undefined) return item;
+  return { ...item, imageReview: to, imageProduction: { ...item.imageProduction, result, ...(memo !== undefined ? { fixMemo: memo } : {}),
     reviewHistory: reviewEntry(item, to, manual ? '画像を目視で確認した' : '確認状態を変更した', now()) } };
 }

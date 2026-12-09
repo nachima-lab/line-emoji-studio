@@ -1,4 +1,4 @@
-import { consultationBox, consultationPrompt } from './consultation.mjs';
+import { consultationBox, consultationPrompt, newSeriesPrompt } from './consultation.mjs';
 import { seriesFields, kinds, specs, statuses, protagonists } from './model.mjs';
 import { imageCounts } from './production.mjs';
 import { routes } from './router.mjs';
@@ -54,6 +54,23 @@ export function seriesList(type, rows, commands) {
     nameField.value = creationValues.name ?? '';
     commands.setDraft(creationKey, JSON.stringify(creationValues));
   }, commands);
+  const consultation = el('details', { class: 'card' }, el('summary', {}, 'ChatGPTで相談して決める'),
+    consultationBox('新しいシリーズの企画相談', newSeriesPrompt(type)));
+  const json = el('textarea', { rows: '5' });
+  const jsonBox = errorBox();
+  const draftKey = 'new-series-json:' + type;
+  json.value = commands.getDraft(draftKey);
+  json.addEventListener('input', () => commands.setDraft(draftKey, json.value));
+  const importPanel = el('details', { class: 'card' }, el('summary', {}, 'ChatGPTの答えを取り込む（設計JSONからシリーズと作品を作る）'),
+    labeled('新規企画の設計JSON', json), button('設計JSONからシリーズと作品セットを作る', async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        await commands.importNewSeries(type, json.value);
+        commands.setDraft(draftKey, '');
+      } catch (error) { message(jsonBox, error); }
+      finally { control.disabled = false; }
+    }), jsonBox);
   const form = submitForm('シリーズを作成する', [nameInput[0], paste], async values => {
     await commands.addSeries(type, { ...creationValues, ...values });
     commands.setDraft(creationKey, '');
@@ -67,7 +84,9 @@ export function seriesList(type, rows, commands) {
   }
   search.addEventListener('input', filter);
   filter();
-  return [title(kinds[type] + 'シリーズ'), card(labeled('シリーズ名で検索', search), list), heading('新しいシリーズ'), form];
+  return [title(kinds[type] + 'シリーズ'), card(labeled('シリーズ名で検索', search), list), heading('新しいシリーズ'),
+    note('何を作るかから相談できます。相談文をコピーしてChatGPTに貼り、決まった答えを下の「ChatGPTの答えを取り込む」に貼ってください。'),
+    consultation, importPanel, form];
 }
 
 function workList(rows, emptyText) {
@@ -217,6 +236,9 @@ export function workDetail(work, series, commands, guideOpen) {
     note('設計は各番号の作り方（文言・モチーフ・構図など）です。'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
     actions(link('ChatGPTで相談する', routes.consult(work), next ? primary : 'button'), nextLink)), flow,
+    actions(work.designs.some(item => item.number === work.lastImageNumber && item.imageId)
+      ? link('続きから再開（' + work.lastImageNumber + '）', routes.image(work, work.lastImageNumber)) : null,
+      link('画像一覧を開く', routes.review(work))),
     actions(link('ChatGPTの答えを取り込む', routes.import(work)),
       link('設計JSONを書き出す', routes.export(work))),
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),

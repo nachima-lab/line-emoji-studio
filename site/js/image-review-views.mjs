@@ -1,4 +1,6 @@
-import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor } from './production.mjs';
+import { recropTool, eraserTool } from './image-edit-tools.mjs';
+import { consultationBox, revisionPrompt } from './consultation.mjs';
+import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
@@ -7,13 +9,11 @@ import { el, link, title, heading, note, card, actions, button, labeled, errorBo
 function judgment(result, duplicate = []) {
   if (!result) return note('画像を判定しています…');
   if (result.error) return el('p', { class: 'error' }, '判定できません — ' + result.error);
-  return el('ul', { class: 'judgment' },
-    el('li', {}, '形式 — 提出用RGB PNG'),
-    el('li', {}, '透過 — ' + (result.transparent ? '透過あり' : '透過なし')),
-    el('li', {}, '端接触・切れ — ' + (result.edge || result.boundary ? '確認が必要' : '検出なし')),
-    el('li', {}, '重複 — ' + (duplicate.length ? duplicate.join('、') + ' と同じ出力' : '検出なし')),
-    el('li', {}, '全面透明・空白 — ' + (result.blank ? '絵が見当たりません' : '検出なし')),
-    ...result.warnings.map(text => el('li', { class: 'error' }, text)));
+  const warnings = [...(result.warnings ?? [])];
+  if (result.format !== 'PNG') warnings.push('形式がPNGではありません。');
+  if (!result.transparent) warnings.push('透過がありません。');
+  if (duplicate.length) warnings.push('重複 — ' + duplicate.join('、') + ' と同じ出力');
+  return warnings.length ? el('ul', { class: 'judgment' }, warnings.map(text => el('li', { class: 'error' }, text))) : null;
 }
 
 const rounded = value => Math.round(value * 100) / 100;
@@ -22,7 +22,7 @@ function saveSettings(commands, work, number, patch, result) {
   result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
 }
 
-export function imageEditor(work, item, commands, runtime) {
+export function imageEditor(series, work, item, commands, runtime) {
   const source = commands.getImage(item.imageId);
   const result = el('p', { role: 'status' });
   const progress = el('p', { role: 'status' });
@@ -85,7 +85,7 @@ export function imageEditor(work, item, commands, runtime) {
         + '・原画切り出し ' + crop.x + ', ' + crop.y + ' / ' + crop.w + '×' + crop.h + 'px';
       image.style.setProperty('--png-width', frame.width + 'px');
       image.style.setProperty('--png-height', frame.height + 'px');
-      checks.replaceChildren(judgment(rendered.result));
+      checks.replaceChildren(...[judgment(rendered.result)].filter(Boolean));
       progress.textContent = '提出用PNGのプレビューを更新しました。';
       if (frame.margin && (settings.scale > 1.16 || Math.abs(settings.x) + Math.abs(settings.y) > 0)) {
         progress.textContent += ' スタンプは10pxの余白を保つ範囲で調整します。';
@@ -168,32 +168,81 @@ export function imageEditor(work, item, commands, runtime) {
   const transparent = el('input', { type: 'checkbox', onchange: event => change({ transparent: event.target.checked }) });
   transparent.checked = settingsFor(item).transparent;
   const reviewResult = el('div');
+  const reviewState = note('');
+  const memo = el('textarea', { rows: '2' });
+  memo.value = item.imageProduction?.fixMemo ?? '';
+  const memoKey = 'image-fix:' + work.id + ':' + item.number;
+  memo.value = commands.getDraft(memoKey) || memo.value;
+  memo.addEventListener('input', () => commands.setDraft(memoKey, memo.value));
+  const neighbors = work.designs.filter(row => row.imageId).map(row => row.number).sort();
+  const position = neighbors.indexOf(item.number);
+  let navigating = false;
+  function navigate(number) {
+    return button(number < item.number ? '前へ（' + number + '）' : '次へ（' + number + '）', async () => {
+      if (navigating) return;
+      navigating = true;
+      try {
+        if (!await commands.flushEdits()) throw new Error('保存に失敗しました。上部の「保存を再試行する」を押してから、もう一度移動してください。');
+        location.hash = routes.image(work, number);
+      } catch (error) { message(box, error); }
+      finally { navigating = false; }
+    });
+  }
+  const step = select('移動の刻み', 'moveStep', { 4: '細かく（4px）', 16: '大きく（16px）' }, 4);
+  async function saveTool(patch) {
+    await commands.commitImageEdit(work.id, item.number, row => reviseFrame(row, patch));
+    result.textContent = '画像の調整を保存しました。';
+    preview = null;
+    persistAssessment = true;
+    clearTimeout(previewTimer);
+    void schedule(true);
+  }
+  const recrop = item.imageProduction?.sourceCrop && source?.original
+    ? recropTool(source, item.imageProduction.sourceCrop, crop => saveTool({ crop })) : null;
+  const eraser = source?.original ? eraserTool(source, () => settingsFor(current()), strokes => saveTool({ strokes })) : null;
+  const consultation = el('details', {}, el('summary', {}, '個別設計を見直す'));
+  const prompt = el('div');
+  consultation.append(prompt, link('この番号の更新JSONを取り込む', routes.import(work) + '?number=' + item.number));
+  consultation.addEventListener('toggle', () => {
+    if (consultation.open) {
+      const latest = commands.getWork(work.id);
+      const assessed = preview?.result ?? current().imageProduction?.result;
+      const duplicates = assessed?.hash ? latest.designs.filter(row => row.number !== item.number
+        && row.imageProduction?.result?.hash === assessed.hash).map(row => row.number) : [];
+      prompt.replaceChildren(consultationBox('個別設計の相談文', revisionPrompt(commands.getSeries(series.id), latest, current(),
+        { ...assessed, duplicates })));
+    }
+  });
   function controls() {
     const status = current().imageReview ?? 'pending';
-    reviewResult.replaceChildren(note('確認状態 — ' + (reviewLabels[status] ?? '未確認')),
-      actions(button('この画像をOKにする', () => {
-        try {
-          const assessed = preview?.result;
-          if (!assessed) throw new Error('先にプレビューを確認してください。判定失敗時は画像確認画面で目視確認できます。');
-          commands.recordReviews(work.id, [{ number: item.number, result: assessed }], 'ok');
-          result.textContent = item.number + ' をOKにしました。';
-          controls();
-        } catch (error) { message(box, error); }
-      }), button('この画像を要修正にする', () => {
-        try {
-          commands.recordReviews(work.id, [{ number: item.number, result: preview?.result }], 'fix');
-          result.textContent = item.number + ' を要修正にしました。';
-          controls();
-        } catch (error) { message(box, error); }
-      })));
+    reviewState.textContent = '確認状態 — ' + (reviewLabels[status] ?? '未確認');
+    async function mark(to, event) {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        const assessed = preview?.result;
+        if (to === 'ok' && !assessed) throw new Error('先に提出PNGのプレビューを確認してください。');
+        await commands.commitImageEdit(work.id, item.number, row => reviewImage(row, to, assessed, false, to === 'fix' ? memo.value : undefined));
+        if (to === 'fix') commands.setDraft(memoKey, '');
+        result.textContent = item.number + ' を' + reviewLabels[to] + 'にしました。';
+        controls();
+      } catch (error) { message(box, error); }
+      finally { control.disabled = false; }
+    }
+    reviewResult.replaceChildren(reviewState, labeled('要修正メモ（任意）', memo),
+      actions(button('この画像をOKにする', event => mark('ok', event)), button('この画像を要修正にする', event => mark('fix', event))));
   }
   controls();
   queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
   return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
+    actions(position > 0 ? navigate(neighbors[position - 1]) : null, position < neighbors.length - 1 ? navigate(neighbors[position + 1]) : null),
     card(surface, numbers, options, size, progress, checks, box),
-    card(heading('提出PNGの位置と大きさ'), note('上下左右は原画換算で4pxずつ移動します。画像のドラッグでも移動できます。'),
+    actions(recrop ? button('元のシートから切り出し直す', recrop.open) : null,
+      eraser ? button('不要な映り込みを消す', eraser.open) : null),
+    recrop?.dialog, eraser?.dialog,
+    card(heading('提出PNGの位置と大きさ'), note('上下左右は原画換算です。画像のドラッグでも移動できます。'), step,
       actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
-        ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) => button(label, () => adjust(key, delta)))),
+        ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) => button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
       result),
     el('details', {}, el('summary', {}, '原画の切り出し枠を調整'), note('原画内の切り出し枠を4pxずつ動かすか、広げたり狭めたりできます。'),
       actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
@@ -206,6 +255,13 @@ export function imageEditor(work, item, commands, runtime) {
         threshold.value = defaultFrame.threshold;
         change({ transparent: true, threshold: defaultFrame.threshold });
       })),
+    el('details', {}, el('summary', {}, 'その他の操作'),
+      button('中央に戻す', () => change({ x: 0, y: 0 })), button('元の状態に戻す', () => {
+        transparent.checked = true;
+        threshold.value = defaultFrame.threshold;
+        change({ ...defaultFrame, strokes: [], crop: item.imageProduction?.sourceCrop ?? null });
+      })),
+    consultation,
     card(heading('画像の確認'), button('提出PNGの判定を再試行する', () => { persistAssessment = true; void schedule(true); }), reviewResult,
       link('画像確認に戻る', routes.review(work), primary))];
 }
@@ -216,7 +272,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   const box = errorBox();
   const counts = el('p', {});
   const selectionPanel = el('section');
-  const images = el('div', { class: 'image-grid' });
+  const images = el('div', { class: 'review-grid' });
+  const onlyFix = el('input', { type: 'checkbox', onchange: () => draw() });
   const remake = el('div');
   const records = new Map();
   const selected = new Set();
@@ -245,7 +302,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   }
   function draw() {
     updateCounts();
-    images.replaceChildren(...workNow().designs.map(item => {
+    const rows = [...workNow().designs].sort((a,b) => a.number.localeCompare(b.number)).filter(item => !onlyFix.checked || item.imageReview === 'fix');
+    images.replaceChildren(...(rows.length ? [] : [note('要修正の画像はありません。')]), ...rows.map(item => {
       const number = item.number;
       const state = records.get(number);
       const output = state?.output;
@@ -260,12 +318,13 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       const broken = !!assessed?.error;
       const ok = button('OKにする', () => stateChange([number], 'ok'));
       ok.disabled = !assessed || broken || assessed.blank;
-      return card(heading(number + (item.phrase ? '　' + item.phrase : '')),
+      const warnings = judgment(assessed, duplicates(number, output));
+      return card(el('h2', {}, number + (item.phrase ? '　' + item.phrase : '')),
         note(item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
         selecting && item.imageId ? labeled(number + ' を選ぶ', input) : null,
         state?.url ? el('img', { class: 'image-checker image-thumb', alt: number + ' の提出用PNG', src: state.url }) : null,
-        item.imageId ? el('details', broken || assessed?.blank || assessed?.edge || assessed?.boundary ? { open: '' } : {},
-          el('summary', {}, '判定結果と理由'), judgment(assessed, duplicates(number, output))) : null,
+        item.imageId && warnings ? el('details', broken || assessed?.blank || assessed?.edge || assessed?.boundary ? { open: '' } : {},
+          el('summary', {}, '判定結果と理由'), warnings) : null,
         item.imageId ? actions(link('この画像を調整', routes.image(work, number)), ok,
           button('要修正にする', () => stateChange([number], 'fix'))) : null,
         item.imageId && ok.disabled ? note(broken ? '自動判定に失敗しました。再試行または目視確認を選べます。'
@@ -382,6 +441,84 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     draw();
   }
 
+  const scaleInput = el('input', { type: 'number', min: '1.01', max: '3', step: '.01', value: '1.10', inputmode: 'decimal' });
+  const scaleReport = el('p', { role: 'status' });
+  const scaleGrid = el('div', { class: 'review-grid' });
+  const batchDialog = el('dialog', { class: 'image-tool', 'aria-label': '一括拡大のプレビュー' });
+  const enlargementUrls = [];
+  let previewGeneration = 0;
+  let enlargement;
+  function clearEnlargement() {
+    previewGeneration++;
+    for (const url of enlargementUrls.splice(0)) runtime.release(url);
+    scaleGrid.replaceChildren();
+    confirmation.disabled = true;
+    enlargement = null;
+  }
+  batchDialog.addEventListener('close', clearEnlargement);
+  scaleInput.addEventListener('input', () => {
+    clearEnlargement();
+    scaleReport.textContent = '倍率を変更しました。プレビューを作り直してください。';
+  });
+  const confirmation = button('プレビューの内容で一括拡大する', async () => {
+    if (!enlargement) return;
+    const { factor, targets } = enlargement;
+    const eligible = workNow().designs.filter(row => targets.get(row.number) === row.imageId && initialPosition(row)).map(row => row.number);
+    if (eligible.length !== targets.size) {
+      clearEnlargement();
+      scaleReport.textContent = '対象画像が変更されました。プレビューを作り直してください。';
+      return;
+    }
+    try {
+      commands.changeFrames(work.id, eligible, () => ({ scale: factor }));
+      batchDialog.close();
+      result.textContent = eligible.length + '件を拡大し、未確認に戻しました。';
+      await scan(eligible, true);
+    } catch (error) { message(box, error); }
+  }, 'primary');
+  async function previewEnlargement() {
+    clearEnlargement();
+    const token = previewGeneration;
+    const factor = scaleInput.valueAsNumber;
+    if (!Number.isFinite(factor) || factor < 1.01 || factor > 3) {
+      scaleReport.textContent = '1.01〜3倍の倍率を入力してください。';
+      return;
+    }
+    const rows = workNow().designs.filter(item => item.imageId);
+    const targets = new Map();
+    for (const [index, row] of rows.entries()) {
+      if (!batchDialog.open || token !== previewGeneration) return;
+      scaleReport.textContent = (index + 1) + '/' + rows.length + '件を確認中';
+      const eligible = initialPosition(row);
+      const tile = card(heading(row.number), note(eligible ? factor + '倍に拡大' : '調整済み・対象外'));
+      scaleGrid.append(tile);
+      try {
+        const source = commands.getImage(row.imageId);
+        const output = eligible ? await runtime.run({ blob: source?.original, type: work.type, settings: { ...settingsFor(row), scale: factor } })
+          : records.get(row.number)?.output;
+        if (!batchDialog.open || token !== previewGeneration) return;
+        if (!output?.png) throw new Error('画像を表示できません。');
+        const url = runtime.url(output.png);
+        enlargementUrls.push(url);
+        tile.append(el('img', { src: url, alt: row.number + ' の一括拡大プレビュー', class: 'image-checker' }));
+        if (eligible) targets.set(row.number, row.imageId);
+      } catch (error) {
+        if (!batchDialog.open || token !== previewGeneration) return;
+        tile.append(note('プレビューを表示できません。対象外です。'));
+      }
+    }
+    enlargement = { factor, targets };
+    confirmation.disabled = !targets.size;
+    scaleReport.textContent = targets.size + '件に拡大を適用できます。';
+  }
+  batchDialog.append(heading('一括拡大のプレビュー'), note('倍率1.00・X/Yとも0の画像だけを拡大します。確定するまで画像は変わりません。'),
+    labeled('共通の拡大率（倍）', scaleInput), actions(button('拡大後をプレビューする', previewEnlargement),
+      button('キャンセル', () => batchDialog.close())), scaleReport, scaleGrid, confirmation);
+  const enlarge = button('未調整の画像を一括拡大する', () => {
+    if (running) { result.textContent = '画像の判定が終わってから一括拡大を開いてください。'; return; }
+    batchDialog.showModal();
+    void previewEnlargement();
+  });
   const registered = work.designs.filter(item => item.imageId).map(item => item.number);
   const toggle = button('番号を選ぶモードを開く', event => {
     selecting = !selecting;
@@ -393,10 +530,10 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   queueMicrotask(() => { if (images.isConnected && registered.length) void scan(registered); });
   return [title('画像確認と完成イメージ'), counts,
     registered.length ? card(note('番号順に提出用PNGを並べています。各番号の判定を見て、調整や確認を進めます。'),
-      actions(toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
+      actions(enlarge, toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
         button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),
-      progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
+      labeled('要修正のみ表示', onlyFix), progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
       link('画像制作を開く', routes.production(work), primary)),
-    selectionPanel, remake, images,
+    selectionPanel, remake, images, batchDialog,
     actions(link('画像制作に戻る', routes.production(work)), link('作品セットに戻る', routes.work(work)))];
 }

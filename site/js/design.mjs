@@ -133,7 +133,12 @@ export function applyDesign(plan, keeps) {
     if (!groups.has(item.number)) return item;
     const changes = groups.get(item.number);
     const edits = accepted(changes, item.number);
-    return appendDesignChange(item, { ...edits, complete: true }, 'import');
+    const revised = appendDesignChange(item, { ...edits, complete: true }, 'import');
+    if (Object.keys(edits).length && revised.imageProduction?.fixMemo) {
+      const { fixMemo, ...imageProduction } = revised.imageProduction;
+      return { ...revised, imageProduction };
+    }
+    return revised;
   });
   const workEdits = accepted(plan.setChanges, 'set');
   const work = Object.keys(workEdits).length || designs.some((item, i) => item !== plan.work.designs[i])
@@ -172,4 +177,12 @@ export function parseSeriesPaste(text) {
   }
   requireValue(Object.keys(values).length, '項目が見つかりません。「シリーズ名：名前」のように13項目の欄名を付けるか、JSONを貼り付けてください。');
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]));
+}
+
+export function newSeriesDesign(text, type, createSeries, createWork) {
+  const data = parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1'));
+  const series = createSeries(type, readFields(data?.series, seriesKeys, 'series'));
+  const { name } = readFields(data?.set, ['name'], 'set');
+  const work = createWork(series, { name, count: data.set.count });
+  return applyDesign(previewDesign(JSON.stringify(data), series, work), new Set());
 }

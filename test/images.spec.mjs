@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
-import { testPng } from './fixtures/image-inputs.mjs';
+import { testPng, shiftedSheet } from './fixtures/image-inputs.mjs';
 
 async function openPanel(page, name) {
   const panel = page.locator('summary').and(page.getByText(name, { exact: true }));
@@ -62,7 +62,7 @@ async function loose(page) {
   await production(page);
   await main(page).getByRole('link', { name: 'バラ画像を追加・差し替えする' }).click();
 }
-const numberCard = (page, number) => main(page).locator('.image-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
+const numberCard = (page, number) => main(page).locator('.review-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
 
 imageTest('バッチと生成指示、誤った分割、透明セル警告、画像を登録', async ({ profile: { page } }) => {
   await page.addInitScript(() => {
@@ -70,14 +70,14 @@ imageTest('バッチと生成指示、誤った分割、透明セル警告、画
   });
   await makeSet(page, true);
   await production(page);
-  await page.getByLabel('今回作る個数').selectOption('3');
-  await expect(main(page).getByText('対象番号 — 001、002、003', { exact: true })).toBeVisible();
+  await page.getByLabel('今回作る個数').selectOption('4');
+  await expect(main(page).getByText('対象番号 — 001、002、003、004', { exact: true })).toBeVisible();
   await page.getByLabel('今回作る個数').selectOption('8');
   await expect(main(page).getByText('対象番号 — 001、002、003、004、005、006、007、008', { exact: true })).toBeVisible();
   const prompt = page.getByLabel('指示文の全文');
   await expect(prompt).toHaveValue(/周囲に約10px/);
   await page.getByRole('button', { name: '指示文をコピーする' }).click();
-  await expect.poll(() => page.evaluate(() => window.copied)).toContain('背景は白');
+  await expect.poll(() => page.evaluate(() => window.copied)).toContain('白または透明');
   const columns = page.getByLabel('列数');
   const rows = page.getByLabel('行数');
   await columns.fill('2');
@@ -231,4 +231,146 @@ imageTest('他タブのロック解除で自動再開し、完了メッセージ
   await expect(second.getByRole('button', { name: 'このタブで開き直す' })).toBeVisible();
   await page.close();
   await expect(main(second).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible({ timeout: 4000 });
+});
+
+imageTest('新シリーズの相談から40件を作成し、シートを1枚ずつ登録して編集する', async ({ profile: { page } }) => {
+  imageTest.setTimeout(120000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+  });
+  await page.goto('./');
+  await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await openPanel(page, 'ChatGPTで相談して決める');
+  await expect(page.getByLabel('シリーズ名', { exact: true })).toHaveValue('');
+  await page.getByRole('button', { name: '相談文をコピーする' }).click();
+  await expect.poll(() => page.evaluate(() => window.copied)).toMatch(/①企画の方向[\s\S]*②シリーズの決めごと[\s\S]*③各番号の個別設計[\s\S]*ではJSONで出しますか/);
+  const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
+  data.set.count = 40;
+  data.emojis = Array.from({ length: 40 }, (_, i) => ({ ...data.emojis[i % 8], number: String(i + 1).padStart(3, '0') }));
+  await openPanel(page, 'ChatGPTの答えを取り込む（設計JSONからシリーズと作品を作る）');
+  await page.getByLabel('新規企画の設計JSON').fill(JSON.stringify(data));
+  await page.getByRole('button', { name: '設計JSONからシリーズと作品セットを作る' }).click();
+  await expect(page.getByText('個別設計 40/40')).toBeVisible();
+  const workUrl = page.url();
+  await production(page);
+  await page.getByLabel('今回作る個数').selectOption('all');
+  await expect(page.getByLabel('指示文の全文')).toHaveCount(5);
+  await expect(page.getByRole('heading', { name: 'シート5（033〜040）' })).toBeVisible();
+  await page.getByRole('link', { name: 'シート1を取り込む', exact: true }).click();
+  await page.getByLabel('シート画像を選ぶ').setInputFiles(file('sheet.png', testPng({ cols: 4, rows: 2 })));
+  await page.getByRole('button', { name: 'この配置で画像を登録する' }).click();
+  await expect(page.getByText(/未登録の対象 — 009、010/)).toBeVisible();
+  await page.getByRole('link', { name: 'シート2（009〜016）の取り込みへ進む' }).click();
+  await expect(page.getByText('割り当てる番号 — 009、010、011、012、013、014、015、016')).toBeVisible();
+  await page.goto(workUrl);
+  await expect(page.getByText('画像 8/40・OK 0/40')).toBeVisible();
+  await page.getByRole('link', { name: '画像一覧を開く' }).click();
+  await expect(page.getByText('8件の判定が完了しました。')).toBeVisible();
+  const first = numberCard(page, '001');
+  await first.getByRole('button', { name: 'OKにする', exact: true }).click();
+  await first.getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
+  await page.getByRole('button', { name: '元のシートから切り出し直す' }).click();
+  const recrop = page.getByRole('dialog', { name: '元のシートから切り出し直す' });
+  await expect(recrop.getByText(/範囲 96×96px/)).toBeVisible();
+  await recrop.getByRole('button', { name: '枠を広げる' }).click();
+  await recrop.getByRole('button', { name: 'この範囲で登録' }).click();
+  await expect(page.getByText(/原画切り出し 0, 0 \/ 112×112px/)).toBeVisible();
+  await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
+  await page.getByRole('button', { name: '不要な映り込みを消す' }).click();
+  const tool = page.getByRole('dialog', { name: '不要な映り込みを消す' });
+  const canvas = tool.locator('canvas');
+  await expect.poll(() => canvas.evaluate(node => node.width)).toBe(112);
+  const size = await canvas.boundingBox();
+  async function stroke(x, y) {
+    await canvas.click({ position: { x: size.width * x, y: size.height * y } });
+  }
+  await stroke(.36, .31);
+  await stroke(.59, .58);
+  await tool.getByRole('button', { name: '元に戻す' }).click();
+  await tool.getByRole('button', { name: 'やり直す' }).click();
+  await tool.getByLabel('ブラシの操作').selectOption('restore');
+  await stroke(.36, .31);
+  await expect.poll(() => canvas.evaluate(node => [[.36,.31],[.59,.58]].map(([x,y]) =>
+    node.getContext('2d').getImageData(Math.floor(x * node.width), Math.floor(y * node.height), 1, 1).data[3]))).toEqual([255, 0]);
+  await tool.getByRole('button', { name: '消しゴムを閉じる' }).click();
+  await tool.getByRole('button', { name: '保存して閉じる' }).click();
+  await expect(tool).toBeHidden();
+  await expect(page.getByText('提出用PNGのプレビューを更新しました。')).toBeVisible();
+  await page.getByLabel('移動の刻み').selectOption('16');
+  await page.getByRole('button', { name: '右に移動' }).click();
+  await page.getByRole('button', { name: '次へ（002）' }).click();
+  await expect(page.getByRole('heading', { name: '002 の画像を調整' })).toBeVisible();
+  await page.getByRole('link', { name: '画像確認に戻る' }).click();
+  await expect(page.getByText('8件の判定が完了しました。')).toBeVisible();
+  await page.getByRole('button', { name: '未調整の画像を一括拡大する' }).click();
+  const enlargement = page.getByRole('dialog', { name: '一括拡大のプレビュー' });
+  await expect(enlargement.getByText('7件に拡大を適用できます。')).toBeVisible();
+  await expect(enlargement.getByText('調整済み・対象外')).toBeVisible();
+  await enlargement.getByRole('button', { name: 'キャンセル' }).click();
+  await page.getByRole('button', { name: '未調整の画像を一括拡大する' }).click();
+  await enlargement.getByRole('button', { name: 'プレビューの内容で一括拡大する' }).click();
+  await expect(page.getByText('7件を拡大し、未確認に戻しました。')).toBeVisible();
+  await expect(page.getByText('7件の判定が完了しました。')).toBeVisible();
+  await first.getByRole('button', { name: '要修正にする', exact: true }).click();
+  await page.getByLabel('要修正のみ表示').check();
+  await expect(page.locator('.review-grid > .card')).toHaveCount(1);
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await page.getByRole('link', { name: '続きから再開（002）' }).click();
+  await expect(page.getByText(/倍率 1\.10倍/)).toBeVisible();
+  await page.getByLabel('要修正メモ（任意）').fill('旧構図を修正');
+  await page.getByRole('button', { name: 'この画像を要修正にする' }).click();
+  await expect(page.getByText('002 を要修正にしました。')).toBeVisible();
+  await openPanel(page, '個別設計を見直す');
+  await expect(page.getByLabel('相談文の全文')).toHaveValue(/旧構図を修正/);
+  await page.getByRole('link', { name: 'この番号の更新JSONを取り込む' }).click();
+  await page.getByLabel('設計JSONの貼り付け').fill(JSON.stringify({
+    ...data, series: { ...data.series, style: '変更してはいけない値' },
+    emojis: [{ ...data.emojis[1], composition: '新しい構図' }]
+  }));
+  await page.getByRole('button', { name: '内容を確認', exact: true }).click();
+  await expect(page.getByText('シリーズの決めごとの差分')).toHaveCount(0);
+  await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+  await expect(page.getByText(/端末に保存しました。/)).toBeVisible();
+  await page.getByRole('link', { name: '画像調整に戻る' }).click();
+  await expect(page.getByLabel('要修正メモ（任意）')).toHaveValue('');
+  await expect(page.getByText('確認状態 — 要修正')).toBeVisible();
+});
+
+imageTest('余白からずれた境界を検出し、8・16・24セルの初期配置を実測する', async ({ profile: { page } }) => {
+  imageTest.setTimeout(90000);
+  await page.goto('./');
+  const samples = [[2,1,shiftedSheet()], [2,1,shiftedSheet({ touches: true })],
+    ...[2,4,6].map(rows => [4,rows,testPng({ cols: 4, rows })])];
+  const reports = await page.evaluate(async samples => {
+    const { processImage } = await import('./js/image-render.mjs');
+    const reports = [];
+    for (const [cols, rows, bytes] of samples) {
+      const { cells } = await processImage({
+        blob: new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+        type: 'sticker', settings: { scale: 1, x: 0, y: 0, transparent: true, threshold: 242 }, layout: { cols, rows }
+      });
+      reports.push(cells.map(({crop, frame, result}) => ({
+        crop, boundary: result.boundary, margins: result.margins,
+        center: [frame.x + frame.w / 2 - frame.width / 2, frame.y + frame.h / 2 - frame.height / 2],
+        fittedScale: frame.scale
+      })));
+    }
+    return reports;
+  }, samples.map(([cols, rows, bytes]) => [cols, rows, [...bytes]]));
+  expect(reports[0][0].crop.w).toBe(126);
+  expect(reports[0][1].crop.x).toBe(126);
+  expect(reports[0].map(row => row.boundary)).toEqual([false,false]);
+  expect(reports[1][0].boundary).toBe(true);
+  const metrics = reports.slice(2).map(cells => ({
+    count: cells.length, margins: cells[0].margins, center: cells[0].center,
+    fittedScale: cells[0].fittedScale
+  }));
+  console.log('シート初期配置の実測', JSON.stringify(metrics));
+  for (const { count, ...observed } of metrics) {
+    expect(observed.margins).toEqual(metrics[0].margins);
+    expect(observed.center).toEqual([0,0]);
+    expect(observed.fittedScale).toBe(metrics[0].fittedScale);
+    expect(count).toBeGreaterThanOrEqual(8);
+  }
 });

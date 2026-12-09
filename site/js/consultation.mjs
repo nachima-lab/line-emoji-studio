@@ -1,5 +1,5 @@
-import { kinds, seriesFields, protagonists } from './model.mjs';
-import { designDocument } from './design.mjs';
+import { kinds, seriesFields, protagonists, designFields } from './model.mjs';
+import { designLabels, designDocument } from './design.mjs';
 import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 
 export const consultationRules = 'まず決めるために必要なことを最大5つ質問してください。推測で埋めず、いきなり最終JSONや最終文案を出さないでください。複数案は2〜3個の選択肢・理由・注意点を示し、私が選んだ内容を確認してから最終出力してください。';
@@ -29,4 +29,24 @@ export function consultationBox(label, value) {
     button('相談文をコピーする', async () => {
       if (!await copyText(text.value, result)) { text.focus(); text.select(); }
     }), result);
+}
+
+export function newSeriesPrompt(type) {
+  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。次の段階を順番に進め、各段階で私の確認を取ってから次へ進んでください。',
+    '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）、シリーズ名の候補。',
+    '②シリーズの決めごと：画風の詳細、線・塗り、色、文字の扱い、NGなど。',
+    '③各番号の個別設計：文言、使用場面、描くもの・構図。',
+    '全部決まったら「ではJSONで出しますか」と提案し、私が了承してから、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体を出してください。',
+    'series は全13項目、set は作品セット名 name と整数 count、emojis は全番号分の配列です。番号は001から3桁文字列、空欄は「該当なし」。以下は構造例です。実際には全番号を出してください。',
+    JSON.stringify({ series: Object.fromEntries(Object.entries(seriesFields).map(([key,label]) => [key,label])),
+      set: { name: '作品セット名', count: type === 'emoji' ? 24 : 8 },
+      emojis: [{ number: '001', ...Object.fromEntries(designFields.map(key => [key,designLabels[key]])) }] }, null, 2)].join('\n\n');
+}
+
+export function revisionPrompt(series, work, item, result) {
+  return ['番号 ' + item.number + ' の個別設計を見直します。基本1案を提案し、私が納得するまで相談してください。',
+    '案が明示的に確定したら、追加の依頼を待たず、下と同じ形式の更新JSONを出してください。series と set は保持し、emojis はこの番号だけにしてください。空欄は「該当なし」。画像調整画面の「この番号の更新JSONを取り込む」に貼るよう案内してください。',
+    '問題点 — ' + ([item.imageProduction?.fixMemo, ...(result?.warnings ?? []), result?.error].filter(Boolean).join('、') || '相談で確認'),
+    ...(result?.duplicates?.length ? ['出力が重複する番号 — ' + result.duplicates.join('、')] : []),
+    '共通画風と現在の個別設計', JSON.stringify(designDocument(series, work, new Set([item.number])), null, 2)].join('\n\n');
 }

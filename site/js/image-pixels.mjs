@@ -80,3 +80,83 @@ export function scanOutput(data, width, height) {
   }
   return { visible, transparent, edge };
 }
+
+// A usable gutter spans the full opposite axis. Search near each expected boundary;
+// a busy boundary with no such gutter stays at the equal-grid cut.
+export function sheetCrops(data, width, height, cols, rows, sourceWidth = width, sourceHeight = height, threshold = 242) {
+  const occupiedX = new Uint8Array(width), occupiedY = new Uint8Array(height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const p = 4 * (y * width + x);
+    if (data[p + 3] < 16 || Math.min(data[p], data[p + 1], data[p + 2]) >= threshold) continue;
+    occupiedX[x] = occupiedY[y] = 1;
+  }
+  function cuts(occupied, count, sourceLength) {
+    const step = occupied.length / count;
+    const positions = [0];
+    for (let i = 1; i < count; i++) {
+      const ideal = Math.floor(i * step);
+      const radius = Math.floor(step * .4);
+      let best = ideal, distance = Infinity;
+      if (occupied[ideal] || occupied[ideal - 1]) {
+        for (let k = Math.max(1, ideal - radius); k <= Math.min(occupied.length - 1, ideal + radius);) {
+          if (occupied[k]) { k++; continue; }
+          const start = k;
+          while (k < occupied.length && !occupied[k]) k++;
+          if (k - start < 2) continue;
+          const middle = Math.floor((start + k) / 2);
+          if (Math.abs(middle - ideal) < distance && Math.abs(middle - ideal) <= radius) {
+            best = middle;
+            distance = Math.abs(middle - ideal);
+          }
+        }
+      }
+      positions.push(distance === Infinity ? Math.floor(sourceLength * i / count) : Math.round(best * sourceLength / occupied.length));
+    }
+    return [...positions, sourceLength];
+  }
+  const xs = cuts(occupiedX, cols, sourceWidth), ys = cuts(occupiedY, rows, sourceHeight);
+  return ys.slice(0, -1).flatMap((y, row) => xs.slice(0, -1).map((x, col) =>
+    ({ x, y, w: xs[col + 1] - x, h: ys[row + 1] - y })));
+}
+
+// Strokes use coordinates in the original image, so resizing the workspace or
+// revisiting the crop won't shift the erasure. White in the mask restores pixels.
+export function drawStroke(context, stroke, crop, width, height) {
+  const [first, ...rest] = stroke.points;
+  if (!first) return;
+  context.save();
+  context.scale(width / crop.w, height / crop.h);
+  context.translate(-crop.x, -crop.y);
+  context.strokeStyle = context.fillStyle = stroke.mode === 'restore' ? '#fff' : '#000';
+  context.lineCap = context.lineJoin = 'round';
+  context.lineWidth = stroke.size;
+  context.beginPath();
+  if (!rest.some(point => point.x !== first.x || point.y !== first.y)) {
+    context.arc(first.x, first.y, stroke.size / 2, 0, Math.PI * 2);
+    context.fill();
+  } else {
+    context.moveTo(first.x, first.y);
+    for (const point of rest) context.lineTo(point.x, point.y);
+    context.stroke();
+  }
+  context.restore();
+}
+
+export function maskPixels(pixels, mask) {
+  for (let i = 0; i < pixels.length; i += 4) pixels[i + 3] = Math.round(pixels[i + 3] * mask[i] / 255);
+}
+
+export function applyStrokes(pixels, context, strokes, crop, width, height) {
+  let layer;
+  for (const stroke of strokes) {
+    const next = stroke.layer ?? 0;
+    if (next !== layer) {
+      if (layer !== undefined) maskPixels(pixels, context.getImageData(0, 0, width, height).data);
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, width, height);
+      layer = next;
+    }
+    drawStroke(context, stroke, crop, width, height);
+  }
+  if (layer !== undefined) maskPixels(pixels, context.getImageData(0, 0, width, height).data);
+}

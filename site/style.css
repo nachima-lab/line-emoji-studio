@@ -100,3 +100,19 @@ dialog::backdrop { background: #172a26aa; }
 .submission-preview-dialog { max-width: calc(100% - 1rem); max-height: 90vh; padding: .65rem; border-radius: .75rem; }
 .submission-preview-dialog .image-preview { justify-items: start; }
 .submission-preview-dialog::backdrop { background: #0009; }
+
+.review-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.review-grid > .card { min-width: 0; margin: 0; padding: .5rem; overflow-wrap: anywhere; }
+.review-grid h2 { font-size: 1rem; }
+.review-grid img { width: 100%; height: 6rem; object-fit: contain; }
+.review-grid .actions { gap: .3rem; }
+.review-grid button { padding-inline: .4rem; }
+@media (min-width: 700px) { .review-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.image-tool { width: min(95vw, 40rem); max-height: 90vh; padding: .7rem; border-radius: .75rem; }
+.image-tool::backdrop { background: #0009; }
+.sheet-crop-surface, .eraser-surface { position: relative; }
+.sheet-crop-surface img, .eraser-surface canvas { display: block; width: 100%; height: auto; }
+.sheet-crop-frame { position: absolute; outline: 2px solid #ec352f; background: #ec352f16; cursor: move; touch-action: none; }
+.eraser-viewport { max-height: 45vh; overflow: auto; }
+.eraser-surface canvas { touch-action: none; }
+.brush-cursor { position: absolute; border: 2px solid #df2828; background: #df282829; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }

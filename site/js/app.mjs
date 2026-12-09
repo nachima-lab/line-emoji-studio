@@ -5,7 +5,7 @@ import { createSaveQueue } from './save.mjs';
 import { exportBackup, inspectBackup, duplicateBackup } from './backup.mjs';
 import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
-import { appendDesignChange, previewDesign, applyDesign } from './design.mjs';
+import { appendDesignChange, previewDesign, applyDesign, newSeriesDesign } from './design.mjs';
 import { itemEditor, importView, exportView } from './design-views.mjs';
 import { registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
 import { imageProcessor } from './image-client.mjs';
@@ -156,6 +156,16 @@ async function start() {
   }
 
   const commands = {
+    async importNewSeries(type, text) {
+      const { series, work } = newSeriesDesign(text, type, createSeries, createWork);
+      await exclusive(() => commitNow({ series: [series], works: [work] }));
+      go(routes.work(work), 'シリーズと作品セットを作成しました。');
+    },
+    flushEdits: () => queue.drain(),
+    rememberImage(id, number) {
+      const work = tables.works.get(id);
+      if (work.lastImageNumber !== number) stage('works', { ...work, lastImageNumber: number });
+    },
     async addSeries(type, values) {
       const row = createSeries(type, values);
       stage('series', row);
@@ -380,13 +390,21 @@ async function start() {
         await commitNow({ works: [{ ...rows.work, ...(imageBatch ? { imageBatch } : {}) }], images: rows.images });
       });
     },
+    async commitImageEdit(id, number, transform) {
+      await exclusive(async () => {
+        requireValue(await queue.drain(), '保存に失敗しました。上部から保存を再試行してください。');
+        const work = tables.works.get(id);
+        const designs = work.designs.map(item => item.number === number ? transform(item) : item);
+        await commitNow({ works: [{ ...work, designs: matchDuplicates(designs), updatedAt: now() }] });
+      });
+    },
     changeFrames(id, numbers, changes) {
       const targets = new Set(numbers);
       reviseDesigns(id, item => item.imageId && targets.has(item.number) ? reviseFrame(item, changes(item)) : item);
     },
     recordReviews(id, entries, status, manual) {
       const values = new Map(entries.map(entry => [entry.number, entry.result]));
-      reviseDesigns(id, item => values.has(item.number) ? reviewImage(item, status, values.get(item.number), manual) : item);
+      reviseDesigns(id, item => values.has(item.number) ? reviewImage(item, status, values.get(item.number), manual, entries.find(entry => entry.number === item.number)?.memo) : item);
     },
     saveImageResults(id, entries) {
       const values = new Map(entries.map(entry => [entry.number, entry.result]));
@@ -492,7 +510,7 @@ async function start() {
         if (validWork) content = productionView(series, work, commands);
         break;
       case 'sheet':
-        if (validWork) content = sheetView(work, commands, runtime);
+        if (validWork) content = sheetView(work, commands, runtime, route.query?.startsWith('sheet=') && /^sheet=\d+$/.test(route.query) ? Number(route.query.slice(6)) : null);
         break;
       case 'loose':
         if (validWork) content = looseView(work, commands, runtime);
@@ -505,7 +523,12 @@ async function start() {
         break;
       case 'image': {
         const item = validWork && work.designs.find(row => row.number === route.number);
-        if (item?.imageId) content = imageEditor(work, item, commands, runtime);
+        if (item?.imageId) {
+          content = imageEditor(series, work, item, commands, runtime);
+          queueMicrotask(() => {
+            if (readRoute().page === 'image' && readRoute().workId === work.id && readRoute().number === item.number) commands.rememberImage(work.id, item.number);
+          });
+        }
         if (item && !item.imageId) content = [views.el('h1', {}, '画像が未登録です'),
           views.el('a', { href: routes.production(work) }, '画像制作を開く')];
         break;
@@ -516,7 +539,7 @@ async function start() {
         break;
       }
       case 'import':
-        if (validWork) content = importView(work, commands);
+        if (validWork) content = importView(work, commands, new URLSearchParams(location.hash.split('?')[1]).get('number'));
         break;
       case 'export':
         if (validWork) content = exportView(series, work);

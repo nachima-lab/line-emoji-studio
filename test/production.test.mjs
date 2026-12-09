@@ -23,7 +23,7 @@ test('バッチは完了番号から最大8件を編成し、同じ配置と種�
     assert.deepEqual(batch.numbers, ['002','003','004','005','006','007','008','009']);
     assert.equal(batchFor(work, 3).numbers.length, 3);
     const prompt = imagePrompt(series, work, batch.numbers, batch);
-    for (const pattern of [margin, /4列×2行/, /背景は白/, /想定購入者 — 友人/, /008/, /モチーフ/]) assert.match(prompt, pattern);
+    for (const pattern of [margin, /4列×2行/, /白または透明/, /想定購入者 — 友人/, /008/, /モチーフ/]) assert.match(prompt, pattern);
   }
 });
 
@@ -82,7 +82,14 @@ test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式
   assert.throws(() => reviewImage(first, 'ok', { blank: true }), /空白/);
   assert.throws(() => reviewImage(first, 'ok', { error: 'failed' }), /再試行/);
   assert.equal(reviewImage(first, 'ok', { error: 'failed' }, true).imageReview, 'ok');
+  const strokes = [
+    { layer: 1, mode: 'erase', size: 5, points: [{ x: 10, y: 10 }] },
+    { layer: 1, mode: 'restore', size: 2, points: [{ x: 10, y: 10 }] }
+  ];
   initial.work.designs[0] = reviewImage(first, 'ok', valid);
+  initial.work.designs[1] = reviseFrame(second, { strokes });
+  initial.work.lastImageNumber = '002';
+  initial.work.imageBatch = batchFor(work, 'all', true);
   const replacement = registerImageRows(initial.work, files, [{ number: '001', source: 0, crop, result: valid }], 'loose');
   assert.equal(replacement.images.length, 1);
   assert.equal(replacement.work.designs[0].imageProduction.reviewHistory.at(-1).from, 'ok');
@@ -94,6 +101,13 @@ test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式
   assert.equal(restored.works[0].schemaVersion, 1);
   assert.equal(item.imageProduction.settings.scale, 1.3);
   assert.equal(item.imageReview, 'pending');
+  const restoredWork = restored.works[0];
+  assert.equal(restoredWork.lastImageNumber, '002');
+  assert.deepEqual(restoredWork.imageBatch, initial.work.imageBatch);
+  const preserved = restoredWork.designs[1];
+  assert.deepEqual(preserved.imageProduction.settings.strokes, strokes);
+  assert.deepEqual(preserved.imageProduction.sourceCrop, crop);
+  assert.equal(await restored.images.find(image => image.id === preserved.imageId).original.text(), 'original');
   assert.equal(await restored.images.find(image => image.id === item.imageId).original.text(), 'original');
 });
 
@@ -106,4 +120,19 @@ test('Phase 1の公開コミットが生成したZIPの参照画像・履歴を�
   assert.equal(restored.works[0].designs[0].imageProduction, undefined);
   assert.equal(restored.series[0].imageIds[0], restored.images[0].id);
   assert.equal(restored.images[0].original.type, 'image/png');
+});
+
+test('40件を8件ずつに分け、残数・1枚指定・旧配置を扱う', () => {
+  const { series } = fixture();
+  const work = createWork(series, { name: '全40件', count: 40 });
+  work.designs.forEach(item => { item.complete = true; });
+  const all = batchFor(work, 'all', true);
+  assert.deepEqual(all.sheets.map(sheet => sheet.numbers.length), [8,8,8,8,8]);
+  assert.equal(all.sheets[4].numbers.at(-1), '040');
+  assert.deepEqual(batchFor(work, 4, true).sheets[0], { numbers: ['001','002','003','004'], cols: 2, rows: 2 });
+  assert.equal(batchFor(work, 'all', true, true).sheets[0].cols, 5);
+  const legacy = { count: 4, numbers: ['001','002','003','004'], cols: 1, rows: 4 };
+  assert.deepEqual(batchFor({ ...work, imageBatch: legacy }).sheets[0], { numbers: legacy.numbers, cols: 1, rows: 4 });
+  work.designs[0].imageId = 'registered';
+  assert.equal(batchFor(work, 'all', true).numbers[0], '002');
 });

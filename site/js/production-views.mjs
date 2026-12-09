@@ -1,4 +1,5 @@
-import { batchFor, defaultFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { recropTool } from './image-edit-tools.mjs';
+import { batchCounts, batchFor, sheetCapacity, sheetLabel, defaultFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
@@ -34,52 +35,54 @@ export function productionView(series, work, commands) {
   const error = errorBox();
   const current = el('p', {});
   const prompt = el('div');
-  const count = select('今回作る個数', 'batchCount', Object.fromEntries(
-    Array.from({ length: 8 }, (_, i) => [i + 1, i + 1 + '枚'])), batch.count);
+  const remaining = work.designs.filter(item => item.complete && !item.imageId).length;
+  const options = Object.fromEntries(batchCounts.filter(size => size <= remaining).map(size => [size, size + '個']));
+  if (work.imageBatch && typeof batch.count === 'number' && !Object.hasOwn(options, batch.count) && batch.numbers.length > 0) {
+    options[batch.count] = batch.count + '個（前回の編成）';
+  }
+  const count = select('今回作る個数', 'batchCount', { ...options, all: '残りすべて' }, Object.hasOwn(options, batch.count) ? batch.count : 'all');
   function refresh() {
     current.textContent = batch.numbers.length ? '対象番号 — ' + batch.numbers.join('、')
-      : '設計が完成した番号がありません。設計を完成にするか、既にある画像を取り込めます。';
-    prompt.replaceChildren();
-    if (batch.numbers.length && batch.cols * batch.rows >= batch.numbers.length) {
-      prompt.append(promptBox(imagePrompt(series, work, batch.numbers, batch)));
-    } else if (batch.numbers.length) {
-      prompt.append(note('全対象を配置するには ' + batch.numbers.length + ' セル以上が必要です。'));
-    }
+      : '設計が完成した未登録の番号がありません。手持ちの画像はバラ画像から追加・差し替えできます。';
+    prompt.replaceChildren(...batch.sheets.map((sheet, index) => {
+      const pending = sheet.numbers.filter(number => !commands.getWork(work.id).designs.find(item => item.number === number)?.imageId);
+      const layout = layoutFields(sheet, (cols, rows) => {
+        try {
+          validLayout(cols, rows);
+          save({ ...batch, sheets: batch.sheets.map((old, i) => i === index ? { ...old, cols, rows } : old) },
+            'シート' + (index + 1) + 'の配置を変更しました。');
+        } catch (failure) { message(error, failure); }
+      });
+      return card(heading(sheetLabel(sheet, index)), note(pending.length ? '未登録 — ' + pending.join('、') : '登録済み'), layout,
+        pending.length ? link('シート' + (index + 1) + 'を取り込む', routes.sheet(work, index)) : null,
+        sheet.cols * sheet.rows >= sheet.numbers.length ? promptBox(imagePrompt(series, work, sheet.numbers, sheet))
+          : note('全対象を配置するには ' + sheet.numbers.length + ' セル以上が必要です。'));
+    }));
   }
-  function save(batchValue, text) {
+  function save(next, text) {
     try {
-      commands.saveBatch(work.id, batchValue);
-      batch = batchValue;
+      commands.saveBatch(work.id, next);
+      batch = next;
       result.textContent = text;
       message(error);
       refresh();
     } catch (failure) { message(error, failure); }
   }
-  const layout = layoutFields(batch, (cols, rows) => {
-    try {
-      validLayout(cols, rows);
-      save({ ...batch, cols, rows }, 'シートの配置を変更しました。取込画面でもこの配置を使います。');
-    } catch (failure) { message(error, failure); }
-  });
-  function regroup(size) {
-    const next = batchFor({ ...commands.getWork(work.id), imageBatch: undefined }, size, true);
-    if (size === batch.count && next.numbers.length && batch.cols * batch.rows >= next.numbers.length) {
-      Object.assign(next, { cols: batch.cols, rows: batch.rows });
-    }
-    save(next, next.numbers.length + '件で今回のバッチを組みました。列数と行数は手動でも変更できます。');
-    const [cols, rows] = layout.querySelectorAll('input');
-    cols.value = next.cols;
-    rows.value = next.rows;
+  const requested = () => count.querySelector('select').value === 'all' ? 'all' : Number(count.querySelector('select').value);
+  function regroup(single = false) {
+    const next = batchFor(commands.getWork(work.id), requested(), true, single);
+    save(next, next.numbers.length + '件を' + next.sheets.length + '枚のシートに編成しました。');
   }
-  count.addEventListener('change', event => regroup(Number(event.target.value)));
+  count.addEventListener('change', () => regroup());
   refresh();
   const counts = imageCounts(work);
   const incomplete = work.designs.filter(item => !item.complete).map(item => item.number);
   return [title('画像制作'), note('設計 → 画像制作 → 画像確認 → 提出データ'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
-    card(heading('今回作る画像'), note('設計が完成した番号から未登録の画像を優先して、最大8件を選びます。'),
-      count, current, layout,
-      button('未登録の番号でバッチを組み直す', () => regroup(batch.count)), result, error,
+    card(heading('今回作る画像'), note('設計が完成した未登録の番号を順に選び、通常は8セル単位で分けます。8〜16個ずつのシートが作りやすいです。'),
+      count, current, note('1枚にまとめる場合の配置候補 — ' + Object.entries(sheetCapacity).map(([size, [cols, rows]]) => size + '個 ' + cols + '×' + rows).join('、')),
+      button('未登録の番号でバッチを組み直す', () => regroup()),
+      button('今回の対象を1枚にまとめる', () => regroup(true)), result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
     prompt,
     card(heading('生成した画像を取り込む'), note('複数の絵を1枚に並べた画像を、配置に沿って分けます。'),
@@ -104,8 +107,13 @@ function importActions(work, result) {
     link('画像制作に戻る', routes.production(work)));
 }
 
-export function sheetView(work, commands, runtime) {
-  let batch = batchFor(work);
+export function sheetView(work, commands, runtime, index = null) {
+  let plan = batchFor(work);
+  const pending = sheet => sheet.numbers.filter(number => !commands.getWork(work.id).designs.find(item => item.number === number)?.imageId);
+  const requested = index == null ? plan.sheets.findIndex(sheet => pending(sheet).length) : index;
+  const selected = Math.max(0, Math.min(requested, plan.sheets.length - 1));
+  let batch = requested === -1 && index == null ? { numbers: [], cols: 4, rows: 2 }
+    : plan.sheets[selected] ?? { numbers: [], cols: 4, rows: 2 };
   const field = picker();
   const result = el('p', { role: 'status' });
   const box = errorBox();
@@ -129,7 +137,8 @@ export function sheetView(work, commands, runtime) {
     try {
       validLayout(cols, rows);
       batch = { ...batch, cols, rows };
-      commands.saveBatch(work.id, batch);
+      plan = { ...plan, sheets: plan.sheets.map((sheet, i) => i === selected ? batch : sheet) };
+      commands.saveBatch(work.id, plan);
       result.textContent = '配置を ' + cols + '列×' + rows + '行 に変更しました。';
       if (selectedFile) void inspect();
     } catch (error) { message(box, error); }
@@ -150,19 +159,37 @@ export function sheetView(work, commands, runtime) {
         progress => { if (token === generation) result.textContent = progress; });
       if (token !== generation || !preview.isConnected) return;
       const assignments = [];
-      const warned = [];
+      const warningsByCell = new Map();
+      const warned = () => [...warningsByCell].filter(([, warnings]) => warnings.length).map(([label]) => label);
+      const updateSummary = () => {
+        result.textContent = '分割プレビューを作成しました。' + (warned().length ? '警告 — ' + warned().join('、') : '警告はありません。');
+      };
       const latest = commands.getWork(work.id);
       for (const [i, cell] of split.cells.entries()) {
         const number = batch.numbers[i];
+        const label = number ?? 'セル ' + (i + 1);
         const warnings = number ? cell.result.warnings : (cell.result.blank ? [] : ['対象外のセルに絵があります。配置を確認してください。']);
-        if (warnings.length) warned.push(number ?? 'セル ' + (i + 1));
-        if (number) assignments.push({ number, source: 0, crop: cell.crop, result: cell.result });
-        preview.append(card(heading('セル ' + (i + 1) + (number ? ' → ' + number : '（対象外）')),
-          el('img', { class: 'image-checker', src: runtime.url(cell.png), alt: 'セル ' + (i + 1) + ' の分割結果' }),
+        warningsByCell.set(label, warnings);
+        const notice = el('div', {}, warnings.map(warning => el('p', { class: 'error' }, warning)));
+        let url = runtime.url(cell.png);
+        const image = el('img', { class: 'image-checker', src: url, alt: 'セル ' + (i + 1) + ' の分割結果' });
+        const assignment = number ? { number, source: 0, crop: cell.crop, result: cell.result } : null;
+        if (assignment) assignments.push(assignment);
+        const tool = assignment ? recropTool({ original: source.blob }, () => assignment.crop, async crop => {
+          const output = await runtime.run({ blob: source.blob, type: work.type, settings: { ...defaultFrame, crop } });
+          Object.assign(assignment, { crop, result: output.result });
+          runtime.release(url);
+          url = runtime.url(output.png);
+          image.src = url;
+          warningsByCell.set(label, output.result.warnings);
+          notice.replaceChildren(...output.result.warnings.map(warning => el('p', { class: 'error' }, warning)));
+          updateSummary();
+        }) : null;
+        preview.append(card(heading('セル ' + (i + 1) + (number ? ' → ' + number : '（対象外）')), image,
           number && latest.designs.find(item => item.number === number)?.imageId ? note('登録済み画像を差し替えます。') : null,
-          ...warnings.map(warning => el('p', { class: 'error' }, warning))));
+          notice, tool ? button(number + ' の切り出し枠を調整する', tool.open) : null, tool?.dialog));
       }
-      result.textContent = '分割プレビューを作成しました。' + (warned.length ? '警告 — ' + warned.join('、') : '警告はありません。');
+      updateSummary();
       confirmArea.append(note('警告のあるセルも登録できます。登録後に番号ごとに調整できます。'),
         button('この配置で画像を登録する', async event => {
           registering = true;
@@ -170,10 +197,12 @@ export function sheetView(work, commands, runtime) {
           field.disabled = true;
           for (const control of layout.querySelectorAll('input')) control.disabled = true;
           try {
-            await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', batch);
+            await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', plan);
             confirmArea.replaceChildren();
-            result.textContent = assignments.length + '件を登録しました。' + (warned.length ? '警告 — ' + warned.join('、') : '');
-            next.replaceChildren(importActions(work, true));
+            result.textContent = assignments.length + '件を登録しました。' + (warned().length ? '警告 — ' + warned().join('、') : '');
+            const following = plan.sheets.findIndex((sheet, i) => i > selected && pending(sheet).length);
+            next.replaceChildren(el('div', {}, following < 0 ? null : link(sheetLabel(plan.sheets[following], following) + 'の取り込みへ進む', routes.sheet(work, following), primary),
+              note('未登録の対象 — ' + (plan.sheets.flatMap(pending).join('、') || 'なし')), importActions(work, true)));
           } catch (error) { message(box, error); }
           finally {
             registering = false;
@@ -191,7 +220,7 @@ export function sheetView(work, commands, runtime) {
   }
   field.addEventListener('change', () => { selectedFile = field.files[0]; void inspect(); });
   return [title('シート画像を分割して取り込む'),
-    card(note('1枚の画像を、生成指示と同じ配置で左上から番号順に分けます。'),
+    card(batch.numbers.length ? heading(sheetLabel(batch, selected)) : null, note('生成指示と同じ配置で左上から番号順に分けます。絵の間の余白を探し、見つからない境界は等分します。'),
       note('割り当てる番号 — ' + (batch.numbers.join('、') || '対象なし')), layout, labeled('シート画像を選ぶ', field),
       button('分割プレビューを確認する', inspect), result, box),
     preview, confirmArea, next];
