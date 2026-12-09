@@ -346,7 +346,7 @@ const referenceTest = test.extend({
 referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像のZIP互換', async ({ page }) => {
   await page.goto('./');
   await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
-  await main(page).getByText('ChatGPTの答えを取り込む').click();
+  await openPanel(page, 'ChatGPTの答えを取り込む');
   await page.getByLabel('相談の答えを貼り付ける').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
   await page.getByRole('button', { name: '決めごとの変更を確認する' }).click();
   await expect(main(page).getByText('変更後 — 初期設定')).toBeVisible();
