@@ -52,11 +52,26 @@ function file(name, buffer) { return { name, buffer, mimeType: 'image/png' }; }
 
 test('最終チェックの阻止、スタンプのZIPと実測、ワンタップ受け渡し、選択と復元', async ({ studio: page }) => {
   test.setTimeout(90000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+  });
   const workUrl = await makeSet(page);
+  await page.getByRole('link', { name: '001 の設計を編集', exact: true }).click();
+  await page.getByLabel('文言', { exact: true }).fill('おはよう');
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await submitRoute(page).click();
   await expect(saveZIP(page)).toBeDisabled();
   await check(page).click();
   await expect(page.getByText('直すところ — 枚数', { exact: true })).toBeVisible();
+  await expect(page.getByText(/未選択。tab\.png を生成できないため実測できません/)).toBeVisible();
+  await expect(page.getByText(/提出用PNG生成 0\/10枚。.*ZIPを生成できず、容量は実測できません/)).toBeVisible();
+  const checkCard = page.locator('section').filter({ has: check(page) });
+  expect(await checkCard.innerText()).not.toMatch(/null/);
+  await expect(page.getByText('2桁のまま、このままで大丈夫です。')).toBeVisible();
+  await page.getByRole('button', { name: '公開情報の相談文をコピーする' }).click();
+  await expect(page.getByText('コピーしました。', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.copied)).toContain('検証作品');
+  await expect(page.getByRole('button', { name: /販売情報テキストを保存する|番号・文言・使用場面・タグの一覧を保存する/ })).toHaveCount(0);
   await expect(saveZIP(page)).toBeDisabled();
   await page.goto(workUrl);
   await page.getByRole('link', { name: '画像制作・画像を取り込む' }).click();
@@ -75,6 +90,12 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await expect(page.getByText('画像 8/8・OK 8/8', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await submitRoute(page).click();
+  await check(page).click();
+  await expect(page.getByText(/提出用PNG生成 8\/10枚。.*ZIPを生成できず/)).toBeVisible();
+  const sizeCheck = page.locator('details').filter({ has: page.getByText('直すところ — 書き出しサイズ', { exact: true }) }).last();
+  await sizeCheck.getByText('この項目の画像別実測値と測定状況').click();
+  await expect(sizeCheck.getByText(/370×320px.*96\.01dpi・RGB/).first()).toBeVisible();
+  await expect(sizeCheck.getByText('実測不可 — 画像が未選択です。').first()).toBeVisible();
   await page.getByRole('combobox', { name: 'タブ画像', exact: true }).selectOption('001');
   await expect(page.getByAltText('tab.png のプレビュー')).toBeVisible();
   await page.getByLabel('メイン画像の専用画像を選ぶ').setInputFiles(file('専用.png', testPng()));
@@ -118,13 +139,28 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
     expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([w,h,6]);
     expect(png.readUInt32BE(png.indexOf('pHYs') + 4)).toBe(3780);
   }
+  expect(await checkCard.innerText()).not.toMatch(/null/);
+  await expect(page.getByAltText('01.png の提出PNG')).toHaveCount(0);
+  await page.getByText('番号×提出PNGの対応一覧を開く').click();
+  await page.getByRole('button', { name: /01\.png の提出PNG/ }).click();
+  const dialog = page.getByRole('dialog', { name: '01.png' });
+  await expect(dialog.getByRole('img')).toBeVisible();
+  await dialog.getByLabel('プレビュー背景').selectOption('black');
+  await expect(dialog.locator('.image-preview')).toHaveClass(/image-black/);
+  await dialog.getByLabel('表示サイズ').selectOption('small');
+  await expect(dialog.getByRole('img')).toHaveClass('image-small');
+  await dialog.getByRole('button', { name: '画像を閉じる' }).click();
+  await expect(dialog).toBeHidden();
   const preview = await page.getByAltText('01.png の提出PNG').evaluate(async node =>
     Array.from(new Uint8Array(await (await fetch(node.src)).arrayBuffer())));
   expect(Buffer.from(preview)).toEqual(await archive.file('01.png').async('nodebuffer'));
-  const handoff = await download(page, '申請のお手伝い用に3点をまとめて保存する');
+  const handoff = await download(page, '申請代行に渡す3点セットを保存する');
   const handoffZip = await JSZip.loadAsync(handoff.data);
   expect(Object.keys(handoffZip.files)).toHaveLength(3);
-  expect(await handoffZip.file('検証作品-販売情報.txt').async('string')).toContain('おすすめ — 001');
+  const sales = await handoffZip.file('検証作品-販売情報.txt').async('string');
+  expect(sales).toContain('おすすめ — 001');
+  expect(sales).toContain('価格 — ¥190');
+  expect(await handoffZip.file('検証作品-作品一覧.txt').async('string')).toContain('001｜おはよう｜｜おはよう');
   await page.getByRole('combobox', { name: 'スタンプZIPの連番桁数' }).selectOption('3');
   await expect(page.getByText('再チェックが必要です。', { exact: false })).toBeVisible();
   await expect(saveZIP(page)).toBeDisabled();
@@ -152,10 +188,6 @@ test('タグ、公開情報、半角換算とDBの自動再接続', async ({ stu
   await expect(page.getByRole('checkbox', { name: 'おはよう', exact: true })).toBeChecked();
   await page.getByRole('button', { name: 'この番号の下書きを保存する' }).click();
   await expect(page.getByRole('heading', { name: '選択中 1/9' })).toBeVisible();
-  await page.getByRole('link', { name: '提出準備に戻る' }).click();
-  const listing = await download(page, '番号・文言・使用場面・タグの一覧を保存する');
-  expect(listing.data.toString()).toContain('001｜おはよう｜｜おはよう');
-  await page.getByRole('link', { name: '番号ごとのタグを設定する' }).click();
   await openPanel(page, 'カテゴリから探す');
   const unselected = page.locator('.tag-list').last().locator('input:not(:checked)');
   for (let i = 1; i < 9; i++) await unselected.first().click();
@@ -184,8 +216,6 @@ test('タグ、公開情報、半角換算とDBの自動再接続', async ({ stu
   await page.getByRole('link', { name: '提出準備に戻る' }).click();
   await check(page).click();
   await expect(page.getByText('直すところ — 公開情報', { exact: true })).toBeVisible();
-  const sale = await download(page, '販売情報テキストを保存する');
-  expect(sale.data.toString()).toContain('価格 — ¥190');
   await page.getByRole('link', { name: '設定', exact: true }).click();
   await page.getByRole('link', { name: '保存診断を開く' }).click();
   await page.getByRole('button', { name: 'DBを閉じて再接続を確認する' }).click();

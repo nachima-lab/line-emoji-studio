@@ -93,3 +93,10 @@ dialog::backdrop { background: #172a26aa; }
 .choice-thumbnail { display: block; width: 48px; height: 48px; object-fit: contain; }
 .number-grid label:has(.choice-thumbnail) { display: grid; justify-items: center; }
 .number-grid button:has(.choice-thumbnail) { display: grid; justify-items: center; }
+
+.submission-thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: .4rem; }
+.submission-thumbnails button { display: grid; justify-items: center; gap: .25rem; padding: .25rem; font-size: .8rem; }
+.submission-thumbnails img { display: block; width: 100%; height: 3.25rem; object-fit: contain; }
+.submission-preview-dialog { max-width: calc(100% - 1rem); max-height: 90vh; padding: .65rem; border-radius: .75rem; }
+.submission-preview-dialog .image-preview { justify-items: start; }
+.submission-preview-dialog::backdrop { background: #0009; }

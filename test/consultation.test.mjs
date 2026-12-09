@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSeries, createWork } from '../site/js/model.mjs';
 import { consultationPrompt } from '../site/js/consultation.mjs';
-import { listingPrompt, readListingJSON, listingPatch, publication, salesText } from '../site/js/submission.mjs';
+import { listingPrompt, readListingJSON, listingPatch, publication, salesText, stampCategories } from '../site/js/submission.mjs';
 
 test('相談の進め方と作品の情報を埋め込み、種別ごとの4言語版を出す', () => {
   for (const type of ['emoji', 'sticker']) {
@@ -13,8 +13,14 @@ test('相談の進め方と作品の情報を埋め込み、種別ごとの4言�
       for (const term of ['最大5つ', '選択肢', '確認してから', '鳥シリーズ', '試作', 'おはよう']) assert.ok(text.includes(term), term);
     }
     const text = listingPrompt(series, work);
-    for (const term of ['日本語・英語・タイ語・繁体字', 'Muse用一括コピー', '実測・照合', '実文字数80以内']) assert.ok(text.includes(term), term);
+    for (const term of ['日本語・英語・タイ語・繁体字', 'Muse用一括コピー', '実測・照合', '実文字数80以内', '繁体字すべて、半角換算（半角1・全角2）でタイトル40以内、説明文160以内']) assert.ok(text.includes(term), term);
     assert.equal(text.includes('テイスト —'), type === 'sticker');
+    if (type === 'sticker') {
+      assert.ok(text.includes('テイスト — カワイイ・キュート／ラブリー／カッコいい／ほんわか・癒し／方言・スラング／シュール／面白い・ネタ／挨拶／敬語・丁寧／季節・行事／吹き出し'));
+      assert.ok(text.includes('キャラクター — 男性キャラ／女性キャラ／家族・カップル／ネコ／ウサギ／イヌ／クマ／トリ／パンダ／アザラシ／食べ物／名前・名字／その他'));
+      assert.equal(stampCategories.taste.length, 11);
+      assert.equal(stampCategories.character.length, 13);
+    }
     assert.match(consultationPrompt('reference', series, work), /画像生成用の文章.*キャラクター基本設計・シリーズの決めごと・お手本画像の使い方/);
   }
 });

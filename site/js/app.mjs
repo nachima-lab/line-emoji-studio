@@ -480,7 +480,7 @@ async function start() {
         if (validWork) content = views.workDetail(work, series, commands, location.hash.endsWith('?guide'));
         break;
       case 'submission':
-        if (validWork) content = submissionView(work, commands, runtime);
+        if (validWork) content = submissionView(series, work, commands, runtime);
         break;
       case 'publication':
         if (validWork) content = publicationView(series, work, commands);

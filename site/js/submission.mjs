@@ -73,7 +73,7 @@ export function listingPrompt(series, work) {
     ...(stamp ? { taste: '', character: '' } : {}) };
   return [consultationRules, contextText(series, work),
     'LINEストア用に日本語・英語・タイ語・繁体字のタイトルと説明文を各1つ作り、8項目を個別にコピーできる形で示してください。',
-    '半角1・全角2で出力前に実測・照合し、タイトル40以内、説明文160以内。日本語説明文は実文字数80以内も併記し、超過時は修正してください。',
+    '日本語・英語・タイ語・繁体字すべて、半角換算（半角1・全角2）でタイトル40以内、説明文160以内です。出力前に実測・照合してください。日本語説明文は実文字数80以内も併記し、超過時は修正してください。',
     ...(stamp ? ['テイストとキャラクターのカテゴリを選択肢から1つずつ選び、理由も示してください。',
       'テイスト — ' + stampCategories.taste.join('／'), 'キャラクター — ' + stampCategories.character.join('／')] : []),
     '続けて「Muse用一括コピー」を作り、4言語の販売情報と次の一覧を一字一句そのまま収録してください。', list,
@@ -156,17 +156,27 @@ export function measureChecks(work, records, zipBytes) {
   const issue = (name, text, advisory = false) => issues.get(name).push({ text, advisory });
   const regular = records.filter(row => row.item);
   const missing = work.designs.filter(item => !item.imageId).map(item => item.number);
-  if (missing.length || regular.length !== work.count) issue('枚数', '登録 ' + (work.count - missing.length) + '/' + work.count + '。未登録 — ' + missing.join('、'));
+  const unmeasured = records.filter(row => !row.metrics).map(row => row.name);
+  const measured = records.length - unmeasured.length;
+  const total = work.count + (work.type === 'sticker' ? 2 : 1);
+  if (missing.length || regular.filter(row => row.metrics).length !== work.count) {
+    issue('枚数', '登録 ' + (work.count - missing.length) + '/' + work.count + '枚。提出用PNG生成 '
+      + regular.filter(row => row.metrics).length + '/' + work.count + '枚。'
+      + (missing.length ? '未登録 — ' + missing.join('、') : '原画と画像の生成状況を確認してください。'));
+  }
   const notOK = work.designs.filter(item => item.imageReview !== 'ok').map(item => item.number);
-  if (notOK.length) issue('全画像OK', '未確認・要修正 — ' + notOK.join('、'));
-  for (const [key, label] of [['tab', 'タブ画像'], ...(work.type === 'sticker' ? [['main', 'メイン画像']] : [])]) {
-    if (!records.some(row => row.key === key && row.metrics)) issue(label, '画像を選択し、提出用PNGを生成してください。');
+  if (notOK.length) issue('全画像OK', 'OK ' + (work.count - notOK.length) + '/' + work.count + '枚。未確認・要修正 — ' + notOK.join('、'));
+  for (const [key, label, size] of [['tab', 'タブ画像', '96×74'], ...(work.type === 'sticker' ? [['main', 'メイン画像', '240×240']] : [])]) {
+    if (!records.some(row => row.key === key && row.metrics)) {
+      issue(label, (work.submission?.[key] ? '選択済み。' : '未選択。') + key + '.png を生成できないため実測できません（規格 ' + size + 'px）。');
+    }
   }
-  const missingOutputs = records.filter(row => row.metrics).length !== work.count + (work.type === 'sticker' ? 2 : 1);
-  if (missingOutputs) for (const name of ['PNG・透過', '書き出しサイズ', 'PNG容量', '72dpi以上・RGB', '余白', '全面透明・空白']) {
-    issue(name, '生成できていない画像があります。タブ・メインの選択と画像登録を確認してください。');
+  const coverage = '提出用PNG生成 ' + measured + '/' + total + '枚。';
+  if (measured !== total) for (const name of ['PNG・透過', '書き出しサイズ', 'PNG容量', '72dpi以上・RGB', '余白', '全面透明・空白']) {
+    issue(name, coverage + '生成できなかった画像は実測できません。' + (unmeasured.length ? '未計測 — ' + unmeasured.join('、') : ''));
   }
-  if (regular.filter(row => row.metrics).length !== work.count) issue('重複', 'すべての番号のPNGを生成してから比較します。');
+  const comparable = regular.filter(row => row.metrics?.hash).length;
+  if (comparable !== work.count) issue('重複', '比較可能 ' + comparable + '/' + work.count + '枚。全番号の出力が揃うまで重複なしとは判定できません。');
   const hashes = new Map();
   for (const row of records) {
     const { name, metrics: m, item, key, error } = row;
@@ -194,7 +204,7 @@ export function measureChecks(work, records, zipBytes) {
       }
     }
   }
-  if (zipBytes === null) issue('ZIP容量', 'すべての提出用PNGを生成できると実測します。');
+  if (zipBytes == null) issue('ZIP容量', coverage + '提出用PNGが揃っていないためZIPを生成できず、容量は実測できません（上限' + limits[work.type] / 1e6 + 'MB）。');
   else if (zipBytes > limits[work.type]) issue('ZIP容量', bytesText(zipBytes) + '。上限' + limits[work.type] / 1e6 + 'MB');
   for (const check of textChecks(publication(work))) for (const reason of check.reasons) {
     issue('公開情報', check.label + ' — ' + check.length + '/' + check.limit + '、' + reason);
@@ -218,7 +228,9 @@ export async function submissionCheck(work, getImage, run, JSZip, progress, acti
     if (!active()) throw new Error('確認を中止しました。');
     progress((index + 1) + '/' + requests.length + '件 — ' + row.name);
     if (!row.request) {
-      if (row.item?.imageId) records.push({ name: row.name, item: row.item, error: '原画が見つかりません。' });
+      const error = row.item ? (row.item.imageId ? '原画が見つかりません。' : '画像が未登録です。')
+        : work.submission?.[row.key] ? '選択した画像の原画が見つかりません。' : '画像が未選択です。';
+      records.push({ name: row.name, item: row.item, key: row.key, error });
       continue;
     }
     try {
@@ -231,7 +243,7 @@ export async function submissionCheck(work, getImage, run, JSZip, progress, acti
   }
   let zip = null;
   let zipError;
-  if (records.length === requests.length && records.every(row => row.png)) {
+  if (records.length === requests.length && records.every(row => row.metrics)) {
     if (!active()) throw new Error('確認を中止しました。');
     try {
       const archive = new JSZip();
@@ -244,7 +256,7 @@ export async function submissionCheck(work, getImage, run, JSZip, progress, acti
   }
   const zipBytes = zip?.size ?? null;
   const checks = measureChecks(work, records, zipBytes);
-  if (zipError) checks.find(row => row.label === 'ZIP容量').reasons = [zipError];
+  if (zipError) checks.find(row => row.label === 'ZIP容量').reasons = [zipError + ' ZIP容量は実測できません。'];
   return { zip, records, report: { key: submissionKey(work), at: new Date().toISOString(), zipBytes, checks,
     images: records.map(row => ({ name: row.name, number: row.item?.number, metrics: row.metrics, error: row.error })) } };
 }

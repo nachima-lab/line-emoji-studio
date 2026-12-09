@@ -14,21 +14,34 @@ function saveFile(blob, filename) {
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-const textBlob = text => new Blob([text], { type: 'text/plain;charset=utf-8' });
 
 function metricList(images) {
   return el('ul', { class: 'stack' }, images.map(({ name, metrics: m, error }) =>
-    el('li', {}, el('strong', {}, name), note(!m ? error : m.width + '×' + m.height + 'px・' + bytesText(m.bytes)
-      + '・' + (m.dpi?.toFixed(2) ?? '未記録') + 'dpi・' + (m.rgb ? 'RGB' : 'RGB以外')
-      + '・余白（上／右／下／左）' + (m.margins?.join('／') ?? '測定不可') + 'px'))));
+    el('li', {}, el('strong', {}, name), note(!m ? '実測不可 — ' + (error ?? '提出用PNGを生成できませんでした。') : m.width + '×' + m.height + 'px・' + bytesText(m.bytes)
+      + '・' + (m.dpi == null ? '解像度の記録なし' : m.dpi.toFixed(2) + 'dpi') + '・' + (m.rgb ? 'RGB' : 'RGB以外')
+      + '・余白（上／右／下／左）' + (m.margins ? m.margins.join('／') + 'px' : '測定不可')))));
 }
 
-export function submissionView(work, commands, runtime) {
+export function submissionView(series, work, commands, runtime) {
   const current = () => commands.getWork(work.id);
   const status = el('p', { role: 'status' });
   const box = errorBox();
   const reportArea = el('div');
-  const previews = el('div', { class: 'image-grid' });
+  const previews = el('div', { class: 'submission-thumbnails' });
+  const previewHint = note('');
+  const previewPanel = el('details', {}, el('summary', {}, '番号×提出PNGの対応一覧を開く'), previewHint, previews);
+  const detailTitle = heading('');
+  detailTitle.id = 'submission-preview-title';
+  const detailImage = el('img');
+  const surface = el('div', { class: 'image-preview image-checker' }, detailImage);
+  const background = select('プレビュー背景', 'pngBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
+  background.addEventListener('change', event => { surface.className = 'image-preview image-' + event.target.value; });
+  const size = select('表示サイズ', 'pngSize', { real: '実寸', small: '縮小' }, 'real');
+  size.addEventListener('change', event => detailImage.classList.toggle('image-small', event.target.value === 'small'));
+  const previewDialog = el('dialog', { class: 'submission-preview-dialog', 'aria-labelledby': detailTitle.id },
+    detailTitle, surface, actions(size, background, button('画像を閉じる', () => previewDialog.close())));
+  const previewUrls = new Set();
+  const recommendationUrls = new Set();
   const recommendationPreview = el('div', { class: 'image-grid' });
   const reason = note('');
   const actionResult = el('p', { role: 'status' });
@@ -63,7 +76,9 @@ export function submissionView(work, commands, runtime) {
         '全画像OK': ['未確認の画像を確認し、使う画像をOKにしてください。', routes.review(work)],
         '全面透明・空白': ['絵が見える画像に差し替えてください。', routes.loose(work)],
         'PNG容量': ['ノイズや細かい模様が多いと大きくなります。画像を差し替えるか、色数を減らした画像を用意してください。', routes.loose(work)],
-        'ZIP容量': ['容量を下げるには、細かい模様や色数を減らした画像に差し替えてください。', routes.loose(work)],
+        'ZIP容量': report.zipBytes == null
+          ? ['画像選択と未生成の画像を確認し、最終チェックを実行してください。', null]
+          : ['容量を下げるには、細かい模様や色数を減らした画像に差し替えてください。', routes.loose(work)],
         '公開情報': ['表示された超過分を減らし、コピーライトを半角英数字で入力してください。', routes.publication(work)],
         'タブ画像': ['上の画像選択を開き、タブの画像を選んでください。', null],
         'メイン画像': ['上の画像選択を開き、メインの画像を選んでください。', null]
@@ -76,6 +91,10 @@ export function submissionView(work, commands, runtime) {
           const text = check.reasons.join(' ');
           const numbers = new Set([...text.matchAll(/(?:^|[^\d])(\d{2,3})(?=\.png|\s|、|$)/g)]
             .map(match => match[1].padStart(3, '0')));
+          const measuresImages = ['PNG・透過', '書き出しサイズ', 'PNG容量', '72dpi以上・RGB', '余白', '全面透明・空白'].includes(check.label);
+          const partial = measuresImages && report.images.filter(row => row.metrics).length < observed.count + (observed.type === 'sticker' ? 2 : 1);
+          const related = report.images.filter(row => partial || (row.number && numbers.has(row.number)) || text.includes(row.name)
+            || (check.label === 'タブ画像' && row.name === 'tab.png') || (check.label === 'メイン画像' && row.name === 'main.png'));
           return el('details', { open: '' }, el('summary', {}, (check.advisory ? '注意' : '直すところ') + ' — ' + check.label),
             ...check.reasons.map(value => note(value.replace(/(\d+)超過/g, '半角換算であと$1文字分減らしてください'))), note(help),
             actions(href ? link('直す画面を開く', href) : button('画像を選ぶ欄を開く', () => {
@@ -85,29 +104,53 @@ export function submissionView(work, commands, runtime) {
             })),
             ...observed.designs.filter(item => item.imageId && numbers.has(item.number)).map(item =>
               link(item.number + ' の画像を調整する', routes.image(work, item.number))),
-            metricList(report.images.filter(row => (row.number && numbers.has(row.number)) || text.includes(row.name))));
+            related.length ? el('details', {}, el('summary', {}, 'この項目の画像別実測値と測定状況'), metricList(related)) : null);
         }), ...near.map(row => note(row.name + ' は上限1MBに近づいています（現在 ' + bytesText(row.metrics.bytes) + '）。')),
-        zipNear ? note('ZIPの容量が上限に近づいています（現在 ' + bytesText(report.zipBytes) + '）。') : null,
+        ...(zipNear ? [note('ZIPの容量が上限に近づいています（現在 ' + bytesText(report.zipBytes) + '）。')] : []),
         note('合格した項目 — ' + passed.map(check => check.label).join('、')),
         el('details', {}, el('summary', {}, 'ZIPに入る画像と大きさ・解像度'),
-          report.zipBytes === null ? null : note('ZIPの容量 ' + bytesText(report.zipBytes)), metricList(report.images)));
+          report.zipBytes == null ? note('ZIP容量は実測できませんでした。') : note('ZIPの容量 ' + bytesText(report.zipBytes)), metricList(report.images)));
     }
   }
-  function drawPreviews() {
+  function drawPreviews(updateRecommendations = true) {
+    for (const url of previewUrls) runtime.release(url);
+    previewUrls.clear();
     previews.replaceChildren();
-    recommendationPreview.replaceChildren();
-    if (!candidate || candidate.report.key !== submissionKey(current())) return;
-    for (const row of candidate.records) {
-      if (!row.png) continue;
-      const img = el('img', { src: runtime.url(row.png), class: 'image-checker image-thumb', alt: row.name + ' の提出PNG' });
-      previews.append(card(el('h3', {}, row.name), img));
-      if (row.item && current().submission?.recommended?.includes(row.item.number)) {
-        const featured = img.cloneNode();
-        featured.alt = row.item.number + ' のおすすめ画像';
-        recommendationPreview.append(card(el('h3', {}, row.item.number), featured));
+    if (updateRecommendations) {
+      for (const url of recommendationUrls) runtime.release(url);
+      recommendationUrls.clear();
+      recommendationPreview.replaceChildren();
+    }
+    const observed = current();
+    const rows = candidate?.report.key === submissionKey(observed)
+      ? candidate.records.filter(row => row.png && row.metrics) : [];
+    previewHint.textContent = rows.length ? '画像をタップすると、提出用PNGを大きく確認できます。'
+      : '最終チェックを実行すると、生成できた提出用PNGを確認できます。';
+    for (const row of rows) {
+      if (previewPanel.open) {
+        const url = runtime.url(row.png);
+        previewUrls.add(url);
+        const img = el('img', { src: url, loading: 'lazy', class: 'image-checker', alt: row.name + ' の提出PNG' });
+        const tile = button('', () => {
+          detailTitle.textContent = row.name;
+          detailImage.src = url;
+          detailImage.alt = row.name + ' の拡大プレビュー';
+          detailImage.style.setProperty('--png-width', row.metrics.width + 'px');
+          detailImage.style.setProperty('--png-height', row.metrics.height + 'px');
+          previewDialog.showModal();
+        });
+        tile.append(img, el('span', {}, row.name));
+        previews.append(tile);
+      }
+      if (updateRecommendations && observed.submission?.recommended?.includes(row.item?.number)) {
+        const url = runtime.url(row.png);
+        recommendationUrls.add(url);
+        recommendationPreview.append(card(el('h3', {}, row.item.number),
+          el('img', { src: url, class: 'image-checker image-thumb', alt: row.item.number + ' のおすすめ画像' })));
       }
     }
   }
+  previewPanel.addEventListener('toggle', () => drawPreviews(false));
   function changed(patch) {
     commands.editSubmission(work.id, patch);
     candidate = null;
@@ -253,10 +296,19 @@ export function submissionView(work, commands, runtime) {
   }
   refreshRecommendations();
   const digits = select('スタンプZIPの連番桁数', 'digits', { 2: '2桁（01.png）', 3: '3桁（001.png）' }, work.submission?.digits ?? 2);
-  digits.addEventListener('change', event => changed({ digits: Number(event.target.value) }));
+  const digitsHint = note('');
+  const updateDigitsHint = value => {
+    digitsHint.textContent = work.count === 8 && Number(value) === 2 ? '2桁のまま、このままで大丈夫です。'
+      : '申請のときに確認して切り替えます。ここでは選ばなくて大丈夫です。';
+  };
+  updateDigitsHint(work.submission?.digits ?? 2);
+  digits.addEventListener('change', event => {
+    updateDigitsHint(event.target.value);
+    changed({ digits: Number(event.target.value) });
+  });
   settings.append(accessory('tab', 'タブ画像', 'トーク画面のタブに表示する小さな画像です。登録済みの番号か専用画像を選びます。', [96, 74]));
   if (work.type === 'sticker') settings.append(accessory('main', 'メイン画像', 'ストアで作品を代表する画像です。登録済みの番号か専用画像を選びます。', [240, 240]),
-    digits, note('8個セットは2桁の実績があります。16個以上は申請時の案内に応じて切り替えてください。'));
+    digits, digitsHint);
   settings.append(heading('おすすめ4枚'), note('作品の魅力を伝える画像を登録済みの番号から最大4枚選びます。選んだ番号は受け渡し情報に載ります。'),
     recommendedNote, el('div', { class: 'number-grid' }, recommendationInputs), recommendationPreview);
   const checkButton = button('最終チェックを実行する', async () => {
@@ -290,17 +342,7 @@ export function submissionView(work, commands, runtime) {
     saveFile(candidate.zip, filename);
     actionResult.textContent = filename + ' を作成しました。容量 ' + bytesText(candidate.zip.size) + '。保存先を確認してください。';
   }, 'primary');
-  const sale = button('販売情報テキストを保存する', () => {
-    const filename = listingFilename(current(), '-販売情報.txt');
-    saveFile(textBlob(salesText(current())), filename);
-    actionResult.textContent = filename + ' を書き出しました。';
-  });
-  const list = button('番号・文言・使用場面・タグの一覧を保存する', async () => {
-    const filename = listingFilename(current(), '-作品一覧.txt');
-    saveFile(textBlob(handoffLines(await withTagDrafts(current()))), filename);
-    actionResult.textContent = filename + ' を書き出しました。';
-  });
-  const bundle = button('申請のお手伝い用に3点をまとめて保存する', async () => {
+  const bundle = button('申請代行に渡す3点セットを保存する', async () => {
     try {
       const observed = current();
       const archive = new globalThis.JSZip();
@@ -312,16 +354,27 @@ export function submissionView(work, commands, runtime) {
       actionResult.textContent = filename + ' を書き出しました。';
     } catch { message(box, new Error('受け渡しファイルを作れませんでした。もう一度お試しください。')); }
   });
+  const copyResult = el('p', { role: 'status' });
+  const promptField = el('textarea', { rows: '6', readonly: '' });
+  const copyFallback = el('details', { hidden: '' }, el('summary', {}, '相談文の全文を開く'), labeled('公開情報の相談文の全文', promptField));
+  const copyPrompt = button('公開情報の相談文をコピーする', async () => {
+    promptField.value = listingPrompt(series, current());
+    if (!await copyText(promptField.value, copyResult)) {
+      copyFallback.hidden = false;
+      copyFallback.open = true;
+      promptField.focus();
+      promptField.select();
+    }
+  });
   drawControls();
   queueMicrotask(() => { if (status.isConnected) { drawPreviews(); void previewAccessories(); void loadThumbnails(); } });
   return [title('提出準備'), note('画像を選び、最終チェックを実行して提出用ZIPを保存します。'),
-    actions(link('公開情報を編集する', routes.publication(work)), link('番号ごとのタグを設定する', routes.tags(work))),
+    actions(link('公開情報を編集する', routes.publication(work)), copyPrompt, link('番号ごとのタグを設定する', routes.tags(work))), copyResult, copyFallback,
     choicesPanel,
     card(heading('最終チェック'), checkButton, status, box, reportArea),
     card(heading('提出ZIPと受け渡し'), reason, actions(download, bundle),
-      note('提出用ZIP、販売情報、番号とタグの一覧を1つのZIPにまとめます。'),
-      note('販売情報と番号一覧は、画像の最終チェック前でも別々に保存できます。'), actions(sale, list), actionResult),
-    card(heading('番号×提出PNGの対応一覧'), note('最終チェック後に、ZIPに入るファイル名と画像を確認できます。'), previews),
+      note('提出用ZIP、販売情報、番号とタグの一覧を1つのZIPにまとめます。申請代行に渡すときはこの1個で済みます。'), actionResult),
+    previewPanel, previewDialog,
     actions(link('画像確認に戻る', routes.review(work)), link('作品セットに戻る', routes.work(work)))];
 }
 
