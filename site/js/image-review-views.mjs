@@ -1,3 +1,4 @@
+import { specs } from './model.mjs';
 import { clampScale, imageGesture } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
@@ -31,8 +32,15 @@ export function imageEditor(series, work, item, commands, runtime) {
   const image = el('img', { alt: '提出用PNGのプレビュー', draggable: 'false' });
   const art = el('img', { alt: '', draggable: 'false' });
   const motionLayer = el('div', { class: 'image-motion', hidden: '', 'aria-hidden': 'true' }, art);
-  const plane = el('div', { class: 'image-gesture-plane' }, image, motionLayer);
-  const surface = el('div', { class: 'image-preview image-checker' }, plane);
+  const stamp = work.type === 'sticker';
+  const spec = specs[work.type];
+  const guide = stamp ? el('span', { class: 'image-margin-guide', 'aria-hidden': 'true' }) : null;
+  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, guide);
+  const surface = el('div', { class: 'image-preview' }, plane);
+  const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
+    stamp ? el('br') : null, stamp ? '点線は内側10pxの余白ガイドです。' : null);
+  const edgeStatus = el('p', { class: 'image-edge-warning', role: 'status', hidden: '' });
+  const sizeHint = note('表示の大きさだけが変わります。提出サイズは同じです。');
   const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
   const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, matchMedia('(max-width: 600px)').matches ? 'small' : 'real');
   function applySize(value) {
@@ -70,7 +78,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     } catch (error) { message(box, error); return false; }
   }
   const stopMotion = imageGesture(plane, image, motionLayer, art, work.type, () =>
-    preview && { frame: preview.frame, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
+    preview && { frame: preview.frame, sourceSize: preview.sourceSize, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
   function adjust(key, delta) {
     const settings = settingsFor(current());
     const value = key === 'scale' ? clampScale(settings.scale + delta) : rounded(settings[key] + delta);
@@ -125,6 +133,8 @@ export function imageEditor(series, work, item, commands, runtime) {
       for (const [key, value] of Object.entries({ left: frame.x / frame.width, top: frame.y / frame.height,
         width: frame.w / frame.width, height: frame.h / frame.height })) art.style[key] = value * 100 + '%';
       const insetX = frame.margin / frame.width * 100 + '%', insetY = frame.margin / frame.height * 100 + '%';
+      plane.style.setProperty('--guide-x', insetX);
+      plane.style.setProperty('--guide-y', insetY);
       motionLayer.style.clipPath = 'inset(' + insetY + ' ' + insetX + ')';
       stopMotion();
       preview = rendered;
@@ -132,7 +142,11 @@ export function imageEditor(series, work, item, commands, runtime) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
         persistAssessment = false;
       }
-      checks.replaceChildren(...[judgment(rendered.result)].filter(Boolean));
+      const edgeWarnings = rendered.result.warnings.filter(text => /^提出枠|^提出PNGの端|^絵が10px/.test(text));
+      edgeStatus.textContent = edgeWarnings.join(' ');
+      edgeStatus.hidden = !edgeWarnings.length;
+      const otherWarnings = rendered.result.warnings.filter(text => !edgeWarnings.includes(text));
+      checks.replaceChildren(...[judgment({ ...rendered.result, warnings: otherWarnings })].filter(Boolean));
       progress.textContent = '提出用PNGのプレビューを更新しました。';
       if (frame.margin && (settings.scale > 1.16 || Math.abs(settings.x) + Math.abs(settings.y) > 0)) {
         progress.textContent += ' スタンプは10pxの余白を保つ範囲で調整します。';
@@ -142,6 +156,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     } catch (error) {
       if (token !== sequence || !surface.isConnected) return;
       stopMotion();
+      edgeStatus.hidden = true;
       image.removeAttribute('src');
       checks.replaceChildren(judgment({ error: error.message }));
       progress.textContent = '';
@@ -149,7 +164,10 @@ export function imageEditor(series, work, item, commands, runtime) {
       controls();
     }
   }
-  options.addEventListener('change', event => { surface.className = 'image-preview image-' + event.target.value; });
+  options.addEventListener('change', event => {
+    plane.classList.remove('image-checker', 'image-white', 'image-black', 'image-chat');
+    plane.classList.add('image-' + event.target.value);
+  });
   size.addEventListener('change', event => applySize(event.target.value));
   image.addEventListener('wheel', event => {
     if (!event.ctrlKey) return;
@@ -275,7 +293,8 @@ export function imageEditor(series, work, item, commands, runtime) {
   controls();
   queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
   const cropControls = el('details', {}, el('summary', {}, '原画の切り出し枠を調整'),
-    note('原画内の切り出し枠を4pxずつ動かすか、広げたり狭めたりできます。'),
+    note('絵の端が切れているときや、隣の絵が少し入ったときに、原画から使う範囲をここで微調整します。普段の位置や大きさは、上の「提出PNGの位置と大きさ」で調整できます。'),
+    note('枠は原画の中で4pxずつ動かしたり、広げたり狭めたりできます。シートから大きく切り直すときは「元のシートから切り出し直す」を使います。'),
     actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
       .map(([label, direction]) => button(label, () => cropChange(direction)))),
     actions(button('切り出し枠を取込時に戻す', () => change({ crop: item.imageProduction?.sourceCrop ?? null })),
@@ -283,8 +302,10 @@ export function imageEditor(series, work, item, commands, runtime) {
   return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
     actions(position > 0 ? navigate(neighbors[position - 1]) : null, position < neighbors.length - 1 ? navigate(neighbors[position + 1]) : null),
     el('div', { class: 'image-adjust-workspace' },
-      el('div', { class: 'image-adjust-preview' }, surface),
-      card(heading('提出PNGの位置と大きさ'), el('div', { class: 'image-layout image-adjust-display' }, options, size), step,
+      el('figure', { class: 'image-adjust-preview' }, surface, caption, edgeStatus),
+      card(heading('提出PNGの位置と大きさ'), el('div', { class: 'image-layout image-adjust-display' }, options, size), sizeHint,
+        note(stamp ? '見える絵の端が点線に達すると止まります。警告が出たら内側へ動かせます。'
+          : '絵が切れない範囲で動かしてください。端に触れると警告が出ます。'), step,
         actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
           ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) =>
           button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),

@@ -7,13 +7,15 @@ export function dragPosition(type, frame, settings, dx, dy, ratio) {
   const moved = (offset, delta) => rounded(offset + delta / (ratio * frame.fit));
   if (type !== 'sticker') return { x: moved(settings.x, dx), y: moved(settings.y, dy) };
   // Start from the visible placement, including when an older value exceeds the margin.
-  function axis(total, size, visible, delta, saved) {
+  function axis(total, size, origin, delta, saved, min, max) {
     if (!delta) return saved;
     const center = (total - size) / 2;
-    const max = Math.max(0, (center - frame.margin) / frame.fit);
-    return rounded(Math.max(-max, Math.min(max, moved((visible - center) / frame.fit, delta))));
+    const next = Math.min(max, Math.max(min, origin + delta / ratio));
+    return rounded((next - center) / frame.fit);
   }
-  return { x: axis(frame.width, frame.w, frame.x, dx, settings.x), y: axis(frame.height, frame.h, frame.y, dy, settings.y) };
+  const { left, right, top, bottom } = frame.travel;
+  return { x: axis(frame.width, frame.w, frame.x, dx, settings.x, left, right),
+    y: axis(frame.height, frame.h, frame.y, dy, settings.y, top, bottom) };
 }
 
 export function imageGesture(plane, image, layer, art, type, read, commit) {
@@ -48,8 +50,8 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
   }
 
   function paint(patch) {
-    const { frame, settings } = gesture;
-    shown(placement(type, { w: frame.w / frame.scale, h: frame.h / frame.scale }, { ...settings, ...patch }), gesture);
+    const { sourceSize, settings } = gesture;
+    shown(placement(type, sourceSize, { ...settings, ...patch }), gesture);
   }
 
   function reset() {

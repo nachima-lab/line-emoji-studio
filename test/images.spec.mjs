@@ -144,7 +144,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
   await expect(main(page).getByText('提出枠 180×180px', { exact: false })).toBeVisible();
   await page.getByLabel('プレビュー背景').selectOption('black');
-  await expect(main(page).locator('.image-preview')).toHaveClass(/image-black/);
+  await expect(main(page).locator('.image-gesture-plane')).toHaveClass(/image-black/);
   await page.getByLabel('表示サイズ').selectOption('small');
   await expect(main(page).getByAltText('提出用PNGのプレビュー')).toHaveClass('image-small');
   await main(page).getByText('白背景の透過設定').click();
@@ -406,7 +406,7 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
   await expect.poll(() => plane.evaluate(node => node.clientWidth)).toBe(180);
   await page.getByLabel('表示サイズ').selectOption('small');
   await page.getByLabel('プレビュー背景').selectOption('chat');
-  await expect(preview.locator('.image-preview')).toHaveClass(/image-chat/);
+  await expect(plane).toHaveClass(/image-chat/);
   await expect(image).toHaveAttribute('src', /^blob:/);
   await saved(page);
   await page.evaluate(() => {
@@ -488,4 +488,65 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
   await saved(page);
   await page.reload();
   await expect(page.getByText(/倍率 1\.00倍.*原画換算 X 0px \/ Y 0px/)).toBeVisible();
+});
+
+imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除いて移動限界と警告を表示する', async ({ profile: { page } }) => {
+  imageTest.setTimeout(90000);
+  await makeSet(page);
+  await loose(page);
+  const padded = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 120;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#1279ac';
+    context.fillRect(60, 38, 24, 20);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(file('001.png', Buffer.from(padded, 'base64')));
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  const preview = page.locator('.image-adjust-preview');
+  const plane = preview.locator('.image-gesture-plane');
+  const size = page.getByLabel('表示サイズ');
+  const caption = preview.locator('figcaption');
+  await expect(caption).toContainText('枠の内側が提出画像です（スタンプ 370×320px）。');
+  await expect(caption).toContainText('内側10pxの余白ガイド');
+  await expect(plane).toHaveClass(/image-checker/);
+  await expect(preview.locator('.image-preview')).not.toHaveClass(/image-checker/);
+  await expect(plane).toHaveCSS('outline-style', 'solid');
+  await expect(plane.locator('.image-margin-guide')).toHaveCSS('border-left-style', 'dashed');
+  const captionText = await caption.innerText();
+  await size.selectOption('real');
+  await expect.poll(() => plane.evaluate(node => node.clientWidth)).toBe(370);
+  await expect(caption).toHaveText(captionText, { useInnerText: true });
+  await size.selectOption('small');
+  await expect(caption).toHaveText(captionText, { useInnerText: true });
+
+  await openPanel(page, '白背景の透過設定');
+  await page.getByLabel('白背景を透過する').uncheck();
+  await expect(page.getByText(/原画切り出し 0, 0 \/ 160×120px/)).toBeVisible();
+  await page.getByLabel('移動の刻み').selectOption('16');
+  const left = page.getByRole('button', { name: '左に移動' });
+  for (let i = 0; i < 7; i++) await left.click();
+  const edge = preview.getByText(/絵が10pxの余白ガイドに触れています/);
+  await expect(edge).toBeVisible();
+  const firstVisibleX = await page.getByAltText('提出用PNGのプレビュー').evaluate(image => {
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    return data.reduce((left, alpha, index) => index % 4 === 3 && alpha > 0
+      ? Math.min(left, Math.floor(index / 4) % canvas.width) : left, canvas.width);
+  });
+  expect(firstVisibleX).toBe(10);
+  await page.getByRole('button', { name: '最初の位置に戻す' }).click();
+  await expect(edge).toBeHidden();
+
+  await openPanel(page, '原画の切り出し枠を調整');
+  await expect(page.getByText(/隣の絵が少し入ったとき/)).toBeVisible();
+  await expect(page.getByText(/シートから大きく切り直すとき/)).toBeVisible();
 });

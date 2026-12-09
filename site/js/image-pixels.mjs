@@ -62,11 +62,18 @@ export function placement(type, source, settings) {
   const w = source.w * scale, h = source.h * scale;
   let x = (width - w) / 2 + settings.x * fit;
   let y = (height - h) / 2 + settings.y * fit;
+  let travel;
   if (stamp) {
-    x = Math.min(width - margin - w, Math.max(margin, x));
-    y = Math.min(height - margin - h, Math.max(margin, y));
+    const visible = source.visible ?? { x: 0, y: 0, w: source.w, h: source.h };
+    travel = {
+      left: margin - visible.x * scale, top: margin - visible.y * scale,
+      right: width - margin - (visible.x + visible.w) * scale,
+      bottom: height - margin - (visible.y + visible.h) * scale
+    };
+    x = Math.min(travel.right, Math.max(travel.left, x));
+    y = Math.min(travel.bottom, Math.max(travel.top, y));
   }
-  return { width, height, margin, x, y, w, h, scale, fit };
+  return { width, height, margin, x, y, w, h, scale, fit, ...(travel ? { travel } : {}) };
 }
 
 export function scanOutput(data, width, height) {
