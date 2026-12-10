@@ -64,6 +64,21 @@ async function loose(page) {
 }
 const numberCard = (page, number) => main(page).locator('.review-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
 
+async function reviewFrame(page, width, height) {
+  const image = page.getByAltText('001 の提出用PNG', { exact: true });
+  await expect.poll(() => image.evaluate(node => {
+    const { width: shownWidth, height: shownHeight } = node.getBoundingClientRect();
+    return node.naturalWidth === Number(node.getAttribute('width')) &&
+      node.naturalHeight === Number(node.getAttribute('height')) && shownHeight > 0
+      ? Math.abs(shownWidth - shownHeight * node.naturalWidth / node.naturalHeight)
+      : Infinity;
+  })).toBeLessThan(.05);
+  await expect(image).toHaveAttribute('width', String(width));
+  await expect(image).toHaveAttribute('height', String(height));
+  await expect(image).toHaveCSS('object-fit', 'contain');
+  await expect(image).toHaveClass(/image-checker/);
+}
+
 imageTest('バッチと生成指示、誤った分割、透明セル警告、画像を登録', async ({ profile: { page } }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
@@ -103,6 +118,7 @@ imageTest('バッチと生成指示、誤った分割、透明セル警告、画
   await expect(main(page).getByText('8件を登録しました。警告 — 008')).toBeVisible();
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
   await expect(main(page).getByText('8件の判定が完了しました。')).toBeVisible();
+  await reviewFrame(page, 370, 320);
   await expect(numberCard(page, '008').getByRole('button', { name: 'OKにする', exact: true })).toBeDisabled();
   await expect(numberCard(page, '008').getByText('空白の画像はOKにできません。')).toBeVisible();
 });
@@ -120,6 +136,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await expect(main(page).getByText('2件を登録しました。', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
   await expect(main(page).getByText('2件の判定が完了しました。')).toBeVisible();
+  await reviewFrame(page, 180, 180);
   await numberCard(page, '001').getByText('判定結果と理由').evaluate(summary => { summary.parentElement.open = true; });
   await expect(numberCard(page, '001').getByText('重複 — 002 と同じ出力')).toBeVisible();
   await numberCard(page, '001').getByRole('button', { name: 'OKにする', exact: true }).click();

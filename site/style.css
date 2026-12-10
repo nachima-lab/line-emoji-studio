@@ -105,6 +105,7 @@ dialog::backdrop { background: #172a26aa; }
 .review-grid > .card { min-width: 0; margin: 0; padding: .5rem; overflow-wrap: anywhere; }
 .review-grid h2 { font-size: 1rem; }
 .review-grid img { width: 100%; height: 6rem; object-fit: contain; }
+.review-grid .review-output { display: block; height: auto; }
 .review-grid .actions { gap: .3rem; }
 .review-grid button { padding-inline: .4rem; }
 @media (min-width: 700px) { .review-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
