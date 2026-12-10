@@ -1,4 +1,4 @@
-import { dragPosition } from '../site/js/image-gesture.mjs';
+import { dragPosition, movePosition } from '../site/js/image-gesture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -145,4 +145,9 @@ test('ドラッグの座標換算は縮小表示と倍率に対応し、スタ�
   const old = { ...defaultFrame, x: 300 };
   const stamp = placement('sticker', { w: 20, h: 300 }, old);
   assert.deepEqual(dragPosition('sticker', stamp, old, -4, 0, .5), { x: 158.4, y: 0 });
+  const dimensions = { w: 20, h: 300 };
+  const edge = movePosition('sticker', stamp, old, 16, 0);
+  const edgeFrame = placement('sticker', dimensions, { ...old, ...edge });
+  assert.deepEqual(movePosition('sticker', edgeFrame, edge, 16, 0), edge);
+  assert.deepEqual(movePosition('sticker', edgeFrame, edge, -4, 0), { x: 162.4, y: 0 });
 });

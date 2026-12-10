@@ -125,7 +125,9 @@ async function renderCell(image, type, settings, accessory, interactive = false)
     top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
   const margins = right < 0 ? null : [top, frame.width - 1 - right, frame.height - 1 - bottom, left];
-  if (!blank && frame.margin && margins && Math.min(...margins) === frame.margin) {
+  // Use geometry so a subpixel step inward clears the warning immediately.
+  if (!blank && frame.margin && [frame.x - frame.travel.left, frame.travel.right - frame.x,
+    frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7)) {
     warnings.push('絵が10pxの余白ガイドに触れています。余白を増やすには内側へ動かしてください。');
   }
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);

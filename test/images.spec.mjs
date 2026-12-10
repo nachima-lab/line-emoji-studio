@@ -519,14 +519,24 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await expect(plane.locator('.image-margin-guide')).toHaveCSS('border-left-style', 'dashed');
   const captionText = await caption.innerText();
   await size.selectOption('real');
-  await expect.poll(() => plane.evaluate(node => node.clientWidth)).toBe(370);
+  await expect.poll(() => plane.evaluate(node => {
+    const surface = node.parentElement;
+    const area = surface.getBoundingClientRect();
+    const frame = node.getBoundingClientRect();
+    const guide = node.querySelector('.image-margin-guide').getBoundingClientRect();
+    return frame.left > area.left && frame.right < area.right && frame.top > area.top && frame.bottom < area.bottom
+      && frame.width < 370 && guide.left > frame.left && guide.right < frame.right
+      && guide.top > frame.top && guide.bottom < frame.bottom && surface.scrollWidth === surface.clientWidth;
+  })).toBe(true);
+  const fullWidth = (await plane.boundingBox()).width;
   await expect(caption).toHaveText(captionText, { useInnerText: true });
   await size.selectOption('small');
+  expect((await plane.boundingBox()).width).toBeLessThan(fullWidth);
   await expect(caption).toHaveText(captionText, { useInnerText: true });
 
   await openPanel(page, '白背景の透過設定');
   await page.getByLabel('白背景を透過する').uncheck();
-  await expect(page.getByText(/原画切り出し 0, 0 \/ 160×120px/)).toBeVisible();
+  await expect(page.getByText(/サイズ .*×225\.75px.*原画切り出し 0, 0 \/ 160×120px/)).toBeVisible();
   await page.getByLabel('移動の刻み').selectOption('16');
   const left = page.getByRole('button', { name: '左に移動' });
   for (let i = 0; i < 7; i++) await left.click();
@@ -543,8 +553,34 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
       ? Math.min(left, Math.floor(index / 4) % canvas.width) : left, canvas.width);
   });
   expect(firstVisibleX).toBe(10);
-  await page.getByRole('button', { name: '最初の位置に戻す' }).click();
+  const metrics = page.getByText(/原画換算 X .*160×120px/);
+  const limit = await metrics.innerText();
+  for (let i = 0; i < 3; i++) await left.click();
+  await expect(metrics).toHaveText(limit);
+  await expect(page.getByText(/余白ガイドの限界です/)).toBeVisible();
+  const right = page.getByRole('button', { name: '右に移動' });
+  await right.click();
   await expect(edge).toBeHidden();
+  await expect(metrics).not.toHaveText(limit);
+  await page.getByRole('button', { name: '最初の位置に戻す' }).click();
+
+  await size.selectOption('real');
+  await expect(metrics).toContainText('原画換算 X 0px / Y 0px');
+  await right.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const bounds = await plane.boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y, { steps: 4 });
+  await page.mouse.up();
+  const expected = Math.round(20 / (bounds.width / 370 * 2.1875) * 100) / 100;
+  // Origins may be quantized to whole CSS pixels by the browser's pointer implementation.
+  const rawX = async () => Number((await metrics.innerText()).match(/原画換算 X ([\d.-]+)/)[1]);
+  await expect.poll(rawX).toBeGreaterThan(0);
+  const dragged = await rawX();
+  expect(Math.abs(dragged - expected)).toBeLessThan(.6);
+  await right.click();
+  await expect.poll(rawX).toBeCloseTo(dragged + 16, 1);
 
   await openPanel(page, '原画の切り出し枠を調整');
   await expect(page.getByText(/隣の絵が少し入ったとき/)).toBeVisible();

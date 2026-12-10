@@ -3,19 +3,22 @@ import { placement } from './image-pixels.mjs';
 const rounded = value => Math.round(value * 100) / 100;
 export const clampScale = scale => Math.min(3, Math.max(.2, rounded(scale)));
 
-export function dragPosition(type, frame, settings, dx, dy, ratio) {
-  const moved = (offset, delta) => rounded(offset + delta / (ratio * frame.fit));
-  if (type !== 'sticker') return { x: moved(settings.x, dx), y: moved(settings.y, dy) };
-  // Start from the visible placement, including when an older value exceeds the margin.
+export function movePosition(type, frame, settings, dx, dy) {
+  if (type !== 'sticker') return { x: rounded(settings.x + dx), y: rounded(settings.y + dy) };
+  // Start at the visible position, even if an older saved offset exceeds the limit.
   function axis(total, size, origin, delta, saved, min, max) {
     if (!delta) return saved;
     const center = (total - size) / 2;
-    const next = Math.min(max, Math.max(min, origin + delta / ratio));
-    return rounded((next - center) / frame.fit);
+    const next = rounded((origin - center) / frame.fit + delta);
+    return Math.min((max - center) / frame.fit, Math.max((min - center) / frame.fit, next));
   }
   const { left, right, top, bottom } = frame.travel;
   return { x: axis(frame.width, frame.w, frame.x, dx, settings.x, left, right),
     y: axis(frame.height, frame.h, frame.y, dy, settings.y, top, bottom) };
+}
+
+export function dragPosition(type, frame, settings, dx, dy, ratio) {
+  return movePosition(type, frame, settings, dx / (ratio * frame.fit), dy / (ratio * frame.fit));
 }
 
 export function imageGesture(plane, image, layer, art, type, read, commit) {
@@ -68,7 +71,7 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
     if (!gesture) {
       const state = read();
       if (!state || !art.complete || !art.naturalWidth) return;
-      gesture = { ...state, start: position(event), ratio: plane.clientWidth / state.frame.width };
+      gesture = { ...state, start: position(event), ratio: plane.getBoundingClientRect().width / state.frame.width };
     }
     // Freeze any drag already in progress before starting the pinch.
     const base = pointers.size ? { ...gesture.settings, ...calculate() } : null;

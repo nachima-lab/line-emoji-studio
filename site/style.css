@@ -78,7 +78,7 @@ dialog::backdrop { background: #172a26aa; }
 .image-grid img, .image-thumb { display: block; max-width: 100%; max-height: 14rem; height: auto; object-fit: contain; }
 .image-checker { background-color: #fff; background-image: conic-gradient(#dedede 25%, #fff 0 50%, #dedede 0 75%, #fff 0); background-size: 20px 20px; }
 .image-preview { display: grid; place-items: center; padding: .25rem; overflow-x: auto; }
-.image-preview img { width: var(--png-width, 180px); height: var(--png-height, 180px); max-width: none; touch-action: none; }
+.image-preview img { width: min(100%, var(--png-width, 180px)); height: var(--png-height, 180px); max-width: none; touch-action: none; }
 .image-preview img.image-small { width: calc(var(--png-width, 180px) * .4); height: calc(var(--png-height, 180px) * .4); }
 .image-white { background: #fff; }
 .image-black { background: #111; }
@@ -129,12 +129,12 @@ dialog::backdrop { background: #172a26aa; }
 }
 .image-adjust-workspace button, .image-adjust-workspace summary { scroll-margin-block-start: 14rem; }
 .image-adjust-display label { margin: 0; }
-.image-adjust-preview .image-preview { padding: 1px; overflow-x: auto; justify-items: safe center; }
+.image-adjust-preview .image-preview { padding: 1px; overflow: hidden; grid-template-columns: minmax(0, 1fr); }
 .image-gesture-plane {
   position: relative;
   overflow: hidden;
   outline: 1px solid #314b43;
-  width: var(--png-width, 180px);
+  width: min(100%, var(--png-width, 180px));
   aspect-ratio: var(--png-aspect, 1);
   touch-action: none;
   user-select: none;

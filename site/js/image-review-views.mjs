@@ -1,9 +1,9 @@
 import { specs } from './model.mjs';
-import { clampScale, imageGesture } from './image-gesture.mjs';
+import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
 import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, reviseFrame, reviewImage } from './production.mjs';
-import { cropWithin } from './image-pixels.mjs';
+import { cropWithin, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select } from './ui.mjs';
@@ -20,6 +20,7 @@ function judgment(result, duplicate = []) {
 
 const rounded = value => Math.round(value * 100) / 100;
 const geometry = ({ x, y, scale, crop }) => ({ x, y, scale, crop: crop ?? null });
+const sourceKey = ({ crop, transparent, threshold, strokes }) => JSON.stringify([crop, transparent, threshold, strokes]);
 const sameGeometry = (left, right) => JSON.stringify(geometry(left)) === JSON.stringify(geometry(right));
 
 export function imageEditor(series, work, item, commands, runtime) {
@@ -40,7 +41,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
     stamp ? el('br') : null, stamp ? '点線は内側10pxの余白ガイドです。' : null);
   const edgeStatus = el('p', { class: 'image-edge-warning', role: 'status', hidden: '' });
-  const sizeHint = note('表示の大きさだけが変わります。提出サイズは同じです。');
+  const sizeHint = note('実寸は画面に収まる最大サイズで表示します。提出サイズは同じです。');
   const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
   const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, matchMedia('(max-width: 600px)').matches ? 'small' : 'real');
   function applySize(value) {
@@ -51,6 +52,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   let sequence = 0;
   let previewTimer;
   let preview;
+  let measuredSource;
   let previewUrl;
   let motionUrl;
   let persistAssessment = false;
@@ -81,8 +83,21 @@ export function imageEditor(series, work, item, commands, runtime) {
     preview && { frame: preview.frame, sourceSize: preview.sourceSize, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
   function adjust(key, delta) {
     const settings = settingsFor(current());
-    const value = key === 'scale' ? clampScale(settings.scale + delta) : rounded(settings[key] + delta);
-    if (value === settings[key]) { result.textContent = '倍率の調整範囲は0.2〜3倍です。'; return; }
+    let value;
+    if (key === 'scale') value = clampScale(settings.scale + delta);
+    else if (!stamp) value = rounded(settings[key] + delta);
+    else {
+      if (measuredSource?.key !== sourceKey(settings)) {
+        result.textContent = 'プレビューが更新されてから移動してください。';
+        return;
+      }
+      const frame = placement(work.type, measuredSource.size, settings);
+      value = movePosition(work.type, frame, settings, key === 'x' ? delta : 0, key === 'y' ? delta : 0)[key];
+    }
+    if (value === settings[key]) {
+      result.textContent = key === 'scale' ? '倍率の調整範囲は0.2〜3倍です。' : '余白ガイドの限界です。反対方向へ移動できます。';
+      return;
+    }
     change({ [key]: value });
   }
   async function schedule(immediate = false) {
@@ -126,7 +141,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       const sizeNote = frame.width + '×' + frame.height + 'px';
       numbers.textContent = '倍率 ' + settings.scale.toFixed(2) + '倍・提出上の位置 X ' + rounded(frame.x) + 'px / Y ' + rounded(frame.y)
         + 'px・サイズ ' + rounded(frame.w) + '×' + rounded(frame.h) + 'px（提出枠 ' + sizeNote + '）'
-        + '・原画換算 X ' + settings.x + 'px / Y ' + settings.y + 'px'
+        + '・原画換算 X ' + rounded(settings.x) + 'px / Y ' + rounded(settings.y) + 'px'
         + '・原画切り出し ' + crop.x + ', ' + crop.y + ' / ' + crop.w + '×' + crop.h + 'px';
       plane.style.setProperty('--png-width', frame.width + 'px');
       plane.style.setProperty('--png-aspect', frame.width + ' / ' + frame.height);
@@ -138,6 +153,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       motionLayer.style.clipPath = 'inset(' + insetY + ' ' + insetX + ')';
       stopMotion();
       preview = rendered;
+      measuredSource = { key: sourceKey(settings), size: rendered.sourceSize };
       if (persistAssessment) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
         persistAssessment = false;
