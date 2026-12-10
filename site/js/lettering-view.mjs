@@ -1,3 +1,4 @@
+import { cropWithin } from './image-pixels.mjs';
 import { specs } from './model.mjs';
 import { settingsFor } from './production.mjs';
 import { routes } from './router.mjs';
@@ -13,7 +14,7 @@ export function letteringView(work, commands, runtime, number) {
   const spec = specs[work.type];
   const width = spec.width ?? spec.maxWidth, height = spec.height ?? spec.maxHeight;
   const size = select('書き出しサイズ', 'outputScale', {
-    4: '文字入れ用・大きめ（' + (width * 4) + '×' + (height * 4) + 'px）',
+    4: '文字入れ用・大きめ（提出サイズの4倍・' + (width * 4) + '×' + (height * 4) + 'px）',
     1: '提出サイズ（' + width + '×' + height + 'px）'
   }, 4);
   const grid = el('div', { class: 'lettering-grid' });
@@ -21,7 +22,8 @@ export function letteringView(work, commands, runtime, number) {
   const box = errorBox();
   const result = el('div');
   const choices = [];
-  let previewing = true;
+  const sourceUrls = new Map();
+  const thumbnailStatus = el('p', { role: 'status' });
   let busy = false;
   let downloadUrl;
   function resetDownload() {
@@ -32,8 +34,8 @@ export function letteringView(work, commands, runtime, number) {
   function refresh() {
     resetDownload();
     const selected = choices.filter(({ control }) => control.checked).length;
-    save.disabled = busy || previewing || selected === 0;
-    if (!busy) status.textContent = selected + '枚を選択中。' + (previewing ? ' サムネイルを準備中です。' : '');
+    save.disabled = busy || selected === 0;
+    if (!busy) status.textContent = selected + '枚を選択中。';
   }
   function run(item, outputScale) {
     const source = commands.getImage(item.imageId);
@@ -47,26 +49,59 @@ export function letteringView(work, commands, runtime, number) {
     }
     const control = el('input', { type: 'checkbox', 'aria-label': item.number + ' を選ぶ', onchange: refresh });
     control.checked = !!single;
-    const thumb = el('img', { class: 'image-checker', hidden: '', alt: '' });
+    const thumb = el('img', { decoding: 'async', hidden: '', alt: '' });
+    const crop = el('span', { class: 'lettering-crop image-checker', hidden: '' }, thumb);
     const label = el('span', {}, item.number);
-    choices.push({ item, control, thumb, label });
-    grid.append(labeled(el('span', {}, thumb, label), control));
+    const row = { item, control, thumb, crop, state: 'loading' };
+    choices.push(row);
+    const failure = el('p', { hidden: '' });
+    const tile = el('div', {}, labeled(el('span', { class: 'lettering-choice' }, crop, label), control),
+      failure, button(item.number + ' のサムネイルを再試行', () => loadThumbnail(row)));
+    const retry = tile.querySelector('button');
+    retry.hidden = true;
+    Object.assign(row, { failure, retry });
+    grid.append(tile);
   }
-  async function thumbnails() {
-    for (const { item, thumb, label } of choices) {
-      if (!grid.isConnected || !previewing) return;
-      try {
-        const { png } = await run(item, 1);
-        if (!grid.isConnected || !previewing) return;
-        thumb.src = runtime.url(png);
-        thumb.hidden = false;
-      } catch {
-        if (!grid.isConnected || !previewing) return;
-        label.textContent = item.number + ' プレビューなし';
-      }
+  function showThumbnailProgress() {
+    const loaded = choices.filter(row => row.state === 'loaded').length;
+    const failed = choices.filter(row => row.state === 'failed').length;
+    thumbnailStatus.textContent = !choices.length ? '登録済み画像はありません。'
+      : loaded + '/' + choices.length + '枚のサムネイルを表示しました。'
+        + (loaded + failed < choices.length ? ' 残りを読み込んでいます。' : '')
+        + (failed ? ' ' + failed + '枚を読み込めませんでした。' : '');
+  }
+  function loadThumbnail(row) {
+    const { item, thumb, crop, failure, retry } = row;
+    function fail(reason) {
+      row.state = 'failed';
+      failure.textContent = item.number + ' ' + reason;
+      failure.hidden = retry.hidden = false;
+      showThumbnailProgress();
     }
-    previewing = false;
-    refresh();
+    row.state = 'loading';
+    failure.hidden = retry.hidden = true;
+    const source = commands.getImage(item.imageId);
+    if (!source?.original) {
+      fail('登録した原画を開けません。');
+      return;
+    }
+    if (!sourceUrls.has(item.imageId)) sourceUrls.set(item.imageId, runtime.url(source.original));
+    thumb.onload = () => {
+      if (!grid.isConnected) return;
+      const { naturalWidth: width, naturalHeight: height } = thumb;
+      const area = cropWithin(settingsFor(item).crop, width, height);
+      crop.style.width = 'min(100%, ' + 4.5 * area.w / area.h + 'rem)';
+      crop.style.aspectRatio = area.w + '/' + area.h;
+      for (const [key, value] of Object.entries({ width: width / area.w, height: height / area.h,
+        left: -area.x / area.w, top: -area.y / area.h })) thumb.style[key] = value * 100 + '%';
+      thumb.hidden = crop.hidden = false;
+      row.state = 'loaded';
+      showThumbnailProgress();
+    };
+    thumb.onerror = () => { if (grid.isConnected) fail('このブラウザで原画を読み込めませんでした。'); };
+    thumb.removeAttribute('src');
+    thumb.src = sourceUrls.get(item.imageId);
+    showThumbnailProgress();
   }
   function selectAll(value) {
     for (const { control } of choices) control.checked = value;
@@ -77,7 +112,6 @@ export function letteringView(work, commands, runtime, number) {
   const save = button(single ? 'この画像を保存する' : '選んだ画像の保存を準備する', async () => {
     const selected = choices.filter(({ control }) => control.checked);
     const factor = Number(size.querySelector('select').value);
-    previewing = false;
     busy = true;
     refresh();
     for (const { control } of choices) control.disabled = true;
@@ -116,10 +150,11 @@ export function letteringView(work, commands, runtime, number) {
   }, 'primary');
   size.addEventListener('change', refresh);
   refresh();
-  queueMicrotask(() => { if (grid.isConnected) void thumbnails(); });
+  queueMicrotask(() => { if (grid.isConnected) choices.forEach(loadThumbnail); });
+  showThumbnailProgress();
   return [title(single ? single.number + ' の画像を保存する' : letteringLabel),
-    note('位置・倍率・透過・消しゴムの調整を反映したPNGを書き出します。文字を入れるなら大きめがおすすめです。'),
-    size, single ? null : actions(all, none), grid, save, status, box, result,
+    note('位置・倍率・透過・消しゴムの調整を反映したPNGを書き出します。外部アプリで文字を入れるなら4倍、そのまま提出する画像が必要なら提出サイズを選んでください。'),
+    size, single ? null : actions(all, none), thumbnailStatus, grid, save, status, box, result,
     note(letteringHint),
     actions(link('バラ画像を取り込む', routes.loose(work) + '?lettering'), link('元の画面へ戻る',
       single ? routes.image(work, single.number) : routes.review(work)))];

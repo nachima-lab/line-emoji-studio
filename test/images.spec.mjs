@@ -602,7 +602,20 @@ imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サ�
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.evaluate(() => {
+    window.originalWorker = window.Worker;
+    window.Worker = class {
+      postMessage() {}
+      terminate() {}
+    };
+  });
   await page.getByRole('link', { name: '文字入れ用の画像を保存する' }).click();
+  await expect(page.getByText('8/8枚のサムネイルを表示しました。', { exact: true })).toBeVisible();
+  await expect(page.locator('.lettering-crop img:not([hidden])')).toHaveCount(8);
+  await expect(page.getByRole('option', { name: /提出サイズの4倍・1480×1280px/ })).toHaveCount(1);
+  await expect(page.getByText(/そのまま提出する画像が必要なら提出サイズ/)).toBeVisible();
+  await page.evaluate(() => { window.Worker = window.originalWorker; });
+
   await expect(page.getByLabel('書き出しサイズ')).toHaveValue('4');
   await page.getByRole('button', { name: '全部選ぶ' }).click();
   await expect(page.getByLabel('008 を選ぶ')).toBeChecked();

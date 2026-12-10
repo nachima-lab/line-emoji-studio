@@ -164,4 +164,6 @@ dialog::backdrop { background: #172a26aa; }
 .lettering-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); gap: .45rem; }
 .lettering-grid label { display: grid; justify-items: center; gap: .25rem; margin: 0; padding: .4rem; border: 2px solid var(--line); border-radius: .6rem; text-align: center; }
 .lettering-grid label:has(input:checked) { border-color: var(--accent); background: #e0eee1; }
-.lettering-grid img { width: 100%; height: 4.5rem; object-fit: contain; }
+.lettering-choice { width: 100%; display: grid; justify-items: center; }
+.lettering-crop { display: block; position: relative; overflow: hidden; }
+.lettering-crop img { position: absolute; max-width: none; }
