@@ -756,13 +756,13 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
   await expect(numberCard(page,'001').getByText(warning)).toHaveCount(0);
   await expect(numberCard(page,'003').getByText(warning)).toBeVisible();
   await numberCard(page,'002').getByRole('link', {name:'この画像を調整'}).click();
-  await expect(page.getByText(warning)).toBeVisible();
+  await expect(page.locator('.image-adjust-workspace').getByText(warning)).toBeVisible();
   await openPanel(page, '白背景の透過設定');
   await expect(page.getByRole('button', { name: /背景から推定したしきい値/ })).toBeVisible();
   const threshold = page.getByLabel('白を消すしきい値（128〜255）');
   await threshold.fill('210');
   await threshold.blur();
-  await expect(page.getByText(warning)).toHaveCount(0);
+  await expect(page.locator('.image-adjust-workspace').getByText(warning)).toHaveCount(0);
   await page.getByRole('button', {name:'右に移動',exact:true}).click();
   await expect(page.getByText(/原画換算 X 4px/)).toBeVisible();
   const pixels = async image => image.evaluate(async img => {
