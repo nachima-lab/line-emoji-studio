@@ -1,3 +1,4 @@
+import { letteringHint, letteringLabel } from './lettering-view.mjs';
 import { specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
@@ -20,8 +21,24 @@ function judgment(result, duplicate = []) {
 
 const rounded = value => Math.round(value * 100) / 100;
 const geometry = ({ x, y, scale, crop }) => ({ x, y, scale, crop: crop ?? null });
-const sourceKey = ({ crop, transparent, threshold, strokes }) => JSON.stringify([crop, transparent, threshold, strokes]);
+const sourceKey = ({ crop, transparent, threshold, strokes, keepLayout }) => JSON.stringify([crop, transparent, threshold, strokes, keepLayout]);
 const sameGeometry = (left, right) => JSON.stringify(geometry(left)) === JSON.stringify(geometry(right));
+
+function marginGuide({ maxWidth, maxHeight, marginPx }) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'image-margin-guide');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 ' + maxWidth + ' ' + maxHeight);
+  for (const tone of ['light', 'dark']) {
+    const line = document.createElementNS(ns, 'rect');
+    for (const [key, value] of Object.entries({ x: marginPx, y: marginPx,
+      width: maxWidth - 2 * marginPx, height: maxHeight - 2 * marginPx,
+      'vector-effect': 'non-scaling-stroke', class: tone })) line.setAttribute(key, value);
+    svg.append(line);
+  }
+  return svg;
+}
 
 export function imageEditor(series, work, item, commands, runtime) {
   const source = commands.getImage(item.imageId);
@@ -35,7 +52,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   const motionLayer = el('div', { class: 'image-motion', hidden: '', 'aria-hidden': 'true' }, art);
   const stamp = work.type === 'sticker';
   const spec = specs[work.type];
-  const guide = stamp ? el('span', { class: 'image-margin-guide', 'aria-hidden': 'true' }) : null;
+  const guide = stamp ? marginGuide(spec) : null;
   const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, guide);
   const surface = el('div', { class: 'image-preview' }, plane);
   const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
@@ -148,8 +165,6 @@ export function imageEditor(series, work, item, commands, runtime) {
       for (const [key, value] of Object.entries({ left: frame.x / frame.width, top: frame.y / frame.height,
         width: frame.w / frame.width, height: frame.h / frame.height })) art.style[key] = value * 100 + '%';
       const insetX = frame.margin / frame.width * 100 + '%', insetY = frame.margin / frame.height * 100 + '%';
-      plane.style.setProperty('--guide-x', insetX);
-      plane.style.setProperty('--guide-y', insetY);
       motionLayer.style.clipPath = 'inset(' + insetY + ' ' + insetX + ')';
       stopMotion();
       preview = rendered;
@@ -327,7 +342,7 @@ export function imageEditor(series, work, item, commands, runtime) {
           button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
         actions(resetPosition, undo), result, progress, box),
       card(cropControls), numbers, checks),
-    actions(recrop ? button('元のシートから切り出し直す', recrop.open) : null,
+    actions(link('この画像を保存する', routes.lettering(work, item.number), 'button'), recrop ? button('元のシートから切り出し直す', recrop.open) : null,
       eraser ? button('不要な映り込みを消す', eraser.open) : null), recrop?.dialog, eraser?.dialog,
     el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
       labeled('白背景を透過する', transparent), labeled('白を消すしきい値（128〜255）', threshold),
@@ -612,7 +627,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   });
   draw();
   queueMicrotask(() => { if (images.isConnected && registered.length) void scan(registered); });
-  return [title('画像確認と完成イメージ'), counts, reviewCounts,
+  return [title('画像確認と完成イメージ'), counts, reviewCounts, link(letteringLabel, routes.lettering(work), 'button'), note(letteringHint),
     registered.length ? card(note('番号順に提出用PNGを並べています。各番号の判定を見て、調整や確認を進めます。'),
       actions(enlarge, toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
         button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),

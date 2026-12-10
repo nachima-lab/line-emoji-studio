@@ -56,15 +56,17 @@ export function placement(type, source, settings) {
   const stamp = type === 'sticker';
   const width = stamp ? 370 : 180, height = stamp ? 320 : 180, margin = stamp ? 10 : 0;
   const innerW = width - 2 * margin, innerH = height - 2 * margin;
-  const fit = Math.min(innerW / source.w, innerH / source.h);
-  const factor = stamp ? Math.min(1, .86 * settings.scale) : settings.scale;
+  const fit = source.fullFrame ? Math.min(width / source.fullFrame.w, height / source.fullFrame.h) : Math.min(innerW / source.w, innerH / source.h);
+  const visible = source.visible ?? { x: 0, y: 0, w: source.w, h: source.h };
+  const factor = !stamp ? settings.scale : source.fullFrame
+    ? Math.min(settings.scale, innerW / (visible.w * fit), innerH / (visible.h * fit))
+    : Math.min(1, .86 * settings.scale);
   const scale = fit * factor;
   const w = source.w * scale, h = source.h * scale;
   let x = (width - w) / 2 + settings.x * fit;
   let y = (height - h) / 2 + settings.y * fit;
   let travel;
   if (stamp) {
-    const visible = source.visible ?? { x: 0, y: 0, w: source.w, h: source.h };
     travel = {
       left: margin - visible.x * scale, top: margin - visible.y * scale,
       right: width - margin - (visible.x + visible.w) * scale,

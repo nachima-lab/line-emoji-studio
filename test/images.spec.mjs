@@ -516,14 +516,22 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await expect(plane).toHaveClass(/image-checker/);
   await expect(preview.locator('.image-preview')).not.toHaveClass(/image-checker/);
   await expect(plane).toHaveCSS('outline-style', 'solid');
-  await expect(plane.locator('.image-margin-guide')).toHaveCSS('border-left-style', 'dashed');
+  await expect(plane.locator('.image-margin-guide .dark')).toHaveCSS('stroke', 'rgb(24, 42, 38)');
+  const guide = plane.locator('.image-margin-guide .dark');
+  const initialGuide = await guide.evaluate(node => Array.from(node.attributes, entry => entry.value));
+  for (const background of ['white', 'black', 'chat', 'checker']) {
+    await page.getByLabel('プレビュー背景').selectOption(background);
+    await expect(guide).toHaveCSS('stroke-width', '2px');
+    await expect(guide).toHaveCSS('stroke', 'rgb(24, 42, 38)');
+    await expect(plane.locator('.image-margin-guide .light')).toHaveCSS('stroke', 'rgb(255, 255, 255)');
+  }
   const captionText = await caption.innerText();
   await size.selectOption('real');
   await expect.poll(() => plane.evaluate(node => {
     const surface = node.parentElement;
     const area = surface.getBoundingClientRect();
     const frame = node.getBoundingClientRect();
-    const guide = node.querySelector('.image-margin-guide').getBoundingClientRect();
+    const guide = node.querySelector('.image-margin-guide .dark').getBoundingClientRect();
     return frame.left > area.left && frame.right < area.right && frame.top > area.top && frame.bottom < area.bottom
       && frame.width < 370 && guide.left > frame.left && guide.right < frame.right
       && guide.top > frame.top && guide.bottom < frame.bottom && surface.scrollWidth === surface.clientWidth;
@@ -542,6 +550,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   for (let i = 0; i < 7; i++) await left.click();
   const edge = preview.getByText(/絵が10pxの余白ガイドに触れています/);
   await expect(edge).toBeVisible();
+  expect(await guide.evaluate(node => Array.from(node.attributes, entry => entry.value))).toEqual(initialGuide);
   const firstVisibleX = await page.getByAltText('提出用PNGのプレビュー').evaluate(image => {
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth;
@@ -585,4 +594,77 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await openPanel(page, '原画の切り出し枠を調整');
   await expect(page.getByText(/隣の絵が少し入ったとき/)).toBeVisible();
   await expect(page.getByText(/シートから大きく切り直すとき/)).toBeVisible();
+});
+
+imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サイズと配置を比較して戻す', async ({ profile: { page } }) => {
+  imageTest.setTimeout(90000);
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.getByRole('link', { name: '文字入れ用の画像を保存する' }).click();
+  await expect(page.getByLabel('書き出しサイズ')).toHaveValue('4');
+  await page.getByRole('button', { name: '全部選ぶ' }).click();
+  await expect(page.getByLabel('008 を選ぶ')).toBeChecked();
+  await page.getByRole('button', { name: '選択を外す' }).click();
+  await expect(page.getByLabel('008 を選ぶ')).not.toBeChecked();
+  for (const n of ['001', '002', '004', '006', '008']) await page.getByLabel(n + ' を選ぶ').check();
+  await page.getByRole('button', { name: '選んだ画像の保存を準備する' }).click();
+  async function download() {
+    const received = page.waitForEvent('download');
+    await page.getByRole('link', { name: /を端末に保存する$/ }).click();
+    return readFile(await (await received).path());
+  }
+  const archive = await JSZip.loadAsync(await download());
+  expect(Object.keys(archive.files)).toEqual(['01.png','02.png','04.png','06.png','08.png']);
+  const large = await archive.file('01.png').async('nodebuffer');
+  expect([large.readUInt32BE(16), large.readUInt32BE(20)]).toEqual([1480,1280]);
+  await page.getByRole('link', { name: '元の画面へ戻る' }).click();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
+  const preview = await page.getByAltText('提出用PNGのプレビュー').evaluate(async img =>
+    Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
+  await page.getByRole('link', { name: 'この画像を保存する' }).click();
+  await page.getByLabel('書き出しサイズ').selectOption('1');
+  await page.getByRole('button', { name: 'この画像を保存する' }).click();
+  const small = await download();
+  expect(small.equals(Buffer.from(preview))).toBe(true);
+  const bounds = async (bytes) => page.evaluate(async input => {
+    const image = new Image();
+    const url = URL.createObjectURL(new Blob([new Uint8Array(input)], { type: 'image/png' }));
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 370;
+    canvas.height = 320;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, 370, 320);
+    URL.revokeObjectURL(url);
+    const data = context.getImageData(0, 0, 370, 320).data;
+    let left = 370, right = 0, top = 320, bottom = 0, clear = false;
+    for (let y = 0; y < 320; y++) for (let x = 0; x < 370; x++) {
+      const alpha = data[4 * (y * 370 + x) + 3];
+      if (!alpha) clear = true;
+      if (alpha < 128) continue;
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    return { rect: [left, right, top, bottom], clear };
+  }, [...bytes]);
+  const expected = await bounds(small);
+  expect(expected.clear).toBe(true);
+  const scaled = await bounds(large);
+  expect(scaled.clear).toBe(true);
+  expect(scaled.rect.every((value, index) => Math.abs(value - expected.rect[index]) <= 1)).toBe(true);
+  await page.getByRole('link', { name: 'バラ画像を取り込む' }).click();
+  await expect(page.getByLabel(/文字入れ済み画像の配置を維持する/)).toBeChecked();
+  await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(file('01.png', large));
+  await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
+  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
+  const returned = await page.getByAltText('提出用PNGのプレビュー').evaluate(async img =>
+    Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
+  expect((await bounds(returned)).rect.every((value, index) => Math.abs(value - expected.rect[index]) <= 1)).toBe(true);
 });

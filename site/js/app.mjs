@@ -1,3 +1,4 @@
+import { letteringView } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt } from './consultation.mjs';
 import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
 import { openDatabase, repository } from './db.mjs';
@@ -515,8 +516,11 @@ async function start() {
       case 'sheet':
         if (validWork) content = sheetView(work, commands, runtime, route.query?.startsWith('sheet=') && /^sheet=\d+$/.test(route.query) ? Number(route.query.slice(6)) : null);
         break;
+      case 'lettering':
+        if (validWork) content = letteringView(work, commands, runtime, route.number);
+        break;
       case 'loose':
-        if (validWork) content = looseView(work, commands, runtime);
+        if (validWork) content = looseView(work, commands, runtime, route.query === 'lettering');
         break;
       case 'review':
         if (validWork) {

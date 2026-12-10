@@ -106,7 +106,7 @@ export function registerImageRows(work, sources, assignments, origin) {
     if (item.imageId) replaced.add(item.imageId);
     return { ...item, imageId: images[entry.source].id, imageReview: 'pending',
       imageProduction: { origin: item.imageId ? 'replacement' : origin, input: origin, importedAt: at,
-        sourceCrop: entry.crop, settings: { ...defaultFrame, crop: entry.crop }, result: entry.result,
+        sourceCrop: entry.crop, settings: { ...defaultFrame, crop: entry.crop, ...(entry.keepLayout ? { keepLayout: true, transparent: false } : {}) }, result: entry.result,
         reviewHistory: reviewEntry(item, 'pending', item.imageId ? '差し替えで未確認に戻した' : '画像を登録した', at) } };
   });
   const removed = [...replaced].filter(id => !designs.some(item => item.imageId === id));

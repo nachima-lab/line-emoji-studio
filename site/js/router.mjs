@@ -6,6 +6,7 @@ export const routes = {
   export: row => routes.work(row) + '/export',
   production: row => routes.work(row) + '/production',
   sheet: (row, index) => routes.work(row) + '/sheet' + (index == null ? '' : '?sheet=' + index),
+  lettering: (row, number) => routes.work(row) + '/lettering' + (number ? '/' + number : ''),
   loose: row => routes.work(row) + '/loose',
   review: row => routes.work(row) + '/review',
   image: (row, number) => routes.work(row) + '/image/' + number,
@@ -22,8 +23,8 @@ export function readRoute() {
   const [page, seriesId, workId, subpage, number] = parts;
   if (parts.length > 3) {
     if (['emoji', 'sticker'].includes(page) && seriesId && workId &&
-      ((parts.length === 4 && ['import', 'export', 'production', 'sheet', 'loose', 'review', 'submission', 'publication', 'tags', 'consult'].includes(subpage)) ||
-        (parts.length === 5 && ['design', 'image'].includes(subpage) && /^\d{3}$/.test(number)))) {
+      ((parts.length === 4 && ['import', 'export', 'production', 'sheet', 'loose', 'review', 'submission', 'publication', 'tags', 'consult', 'lettering'].includes(subpage)) ||
+        (parts.length === 5 && ['design', 'image', 'lettering'].includes(subpage) && /^\d{3}$/.test(number)))) {
       return { page: subpage, type: page, seriesId, workId, number, query };
     }
     return { page: 'missing' };

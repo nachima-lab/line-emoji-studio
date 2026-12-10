@@ -226,7 +226,7 @@ export function sheetView(work, commands, runtime, index = null) {
     preview, confirmArea, next];
 }
 
-export function looseView(work, commands, runtime) {
+export function looseView(work, commands, runtime, fromLettering = false) {
   const field = picker({ multiple: '' });
   const result = el('p', { role: 'status' });
   const box = errorBox();
@@ -234,6 +234,8 @@ export function looseView(work, commands, runtime) {
   const next = el('div', {}, importActions(work));
   let generation = 0;
   let registering = false;
+  const keep = el('input', { type: 'checkbox', onchange: () => { if (field.files.length) void inspect(); } });
+  keep.checked = fromLettering;
   field.addEventListener('change', inspect);
   async function inspect() {
     if (registering) { message(box, new Error('画像の登録が完了してから再試行してください。')); return; }
@@ -247,12 +249,13 @@ export function looseView(work, commands, runtime) {
     if (files.length > work.count) { message(box, new Error(work.count + '枚以下を選んでください。')); return; }
     const sources = [];
     const entries = [];
+    const keepLayout = keep.checked;
     for (const [i, file] of files.entries()) {
       try {
         result.textContent = i + 1 + '/' + files.length + '枚目を確認中 — ' + file.name;
         const source = await sourceFile(file);
         if (token !== generation || !preview.isConnected) return;
-        const processed = await runtime.run({ blob: source.blob, type: work.type, settings: defaultFrame });
+        const processed = await runtime.run({ blob: source.blob, type: work.type, settings: defaultFrame, keepLayout });
         if (token !== generation || !preview.isConnected) return;
         sources.push({ ...source, width: processed.width, height: processed.height });
         entries.push({ source: sources.length - 1, name: file.name, number: numberFromFile(file.name, work), processed });
@@ -281,17 +284,17 @@ export function looseView(work, commands, runtime) {
       registering = true;
       const control = event.currentTarget;
       control.disabled = true;
-      field.disabled = true;
+      field.disabled = keep.disabled = true;
       message(box);
       try {
         await commands.registerImages(work.id, sources, assignments.map(entry =>
-          ({ number: entry.number, source: entry.source, crop: entry.processed.crop, result: entry.processed.result })), 'loose');
+          ({ number: entry.number, source: entry.source, crop: entry.processed.crop, result: entry.processed.result, keepLayout })), 'loose');
         result.textContent = assignments.length + '件を登録しました。登録済み画像は差し替えました。';
         preview.replaceChildren();
         field.value = '';
         next.replaceChildren(importActions(work, true));
       } catch (error) { message(box, error); }
-      finally { registering = false; field.disabled = false; if (control.isConnected) refresh(); }
+      finally { registering = false; field.disabled = keep.disabled = false; if (control.isConnected) refresh(); }
     }, 'primary');
     for (const entry of entries) {
       if (entry.error) {
@@ -314,5 +317,6 @@ export function looseView(work, commands, runtime) {
   return [title('バラ画像を追加・差し替え'), card(
     note('001.png、01.png、1.png のような名前は番号を自動で割り当てます。別の名前は登録前に番号を選べます。'),
     note('未登録の番号には追加します。登録済みの番号を選ぶと、元の画像を差し替えて確認状態を未確認に戻します。'),
+    labeled('文字入れ済み画像の配置を維持する（提出サイズまたは4倍）', keep),
     labeled('バラ画像を選ぶ（複数可）', field), button('選んだ画像の判定を再試行する', inspect), result, box), preview, next];
 }

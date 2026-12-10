@@ -22,7 +22,7 @@ async function readImage(blob) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout }, progress = () => {}) {
   progress('画像を読み込んでいます…');
   const image = await readImage(blob);
   try {
@@ -33,7 +33,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
         return await renderCell(rendered, type, { scale: 1, x: 0, y: 0, transparent: false, threshold: 255 }, accessory);
       } finally { rendered.close?.(); }
     }
-    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive), width: image.width, height: image.height };
+    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive, outputScale, keepLayout), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
     const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -56,7 +56,16 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
   }
 }
 
-async function renderCell(image, type, settings, accessory, interactive = false) {
+async function renderCell(image, type, settings, accessory, interactive = false, outputScale = 1, keepLayout = false) {
+  const returned = settings.keepLayout || keepLayout;
+  if (returned) {
+    const [width, height] = type === 'sticker' ? [370, 320] : [180, 180];
+    const factor = image.width / width;
+    if (![1, 4].includes(factor) || image.height !== height * factor) {
+      throw new Error('配置を維持するには、提出サイズか4倍で保存した画像を選んでください。');
+    }
+    settings = { ...settings, keepLayout: true, ...(keepLayout ? { transparent: false } : {}) };
+  }
   const crop = cropWithin(settings.crop, image.width, image.height);
   // Cap working raster memory without changing the stored source crop coordinates.
   const sample = Math.min(1, 2400 / Math.max(crop.w, crop.h));
@@ -74,10 +83,11 @@ async function renderCell(image, type, settings, accessory, interactive = false)
     bounds = foreground(pixels.data, sw, sh, { transparent: false, threshold: settings.transparent ? 256 : settings.threshold });
   }
   context.putImageData(pixels, 0, 0);
-  const box = settings.transparent && bounds ? bounds : { x: 0, y: 0, w: sw, h: sh };
-  const visible = !accessory && type === 'sticker' && !settings.transparent
+  const box = settings.transparent && bounds && !returned ? bounds : { x: 0, y: 0, w: sw, h: sh };
+  const visible = !accessory && type === 'sticker' && (!settings.transparent || returned)
     ? foreground(pixels.data, sw, sh, { transparent: false, threshold: 256 }) : null;
   const sourceSize = { w: box.w / sample, h: box.h / sample,
+    ...(returned ? { fullFrame: { w: image.width, h: image.height } } : {}),
     ...(visible ? { visible: { x: visible.x / sample, y: visible.y / sample, w: visible.w / sample, h: visible.h / sample } } : {}) };
   const frame = placement(type, sourceSize, settings);
   if (accessory) {
@@ -86,10 +96,11 @@ async function renderCell(image, type, settings, accessory, interactive = false)
     const w = box.w * scale, h = box.h * scale;
     Object.assign(frame, { width, height, margin: 0, x: (width - w) / 2, y: (height - h) / 2, w, h });
   }
-  const output = canvas(frame.width, frame.height);
+  const output = canvas(frame.width * outputScale, frame.height * outputScale);
   const draw = output.getContext('2d', { willReadFrequently: true });
   draw.imageSmoothingQuality = 'high';
   draw.save();
+  draw.scale(outputScale, outputScale);
   if (frame.margin) {
     draw.beginPath();
     draw.rect(frame.margin, frame.margin, frame.width - 2 * frame.margin, frame.height - 2 * frame.margin);
@@ -97,17 +108,23 @@ async function renderCell(image, type, settings, accessory, interactive = false)
   }
   draw.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
   draw.restore();
-  let pixelsOut = draw.getImageData(0, 0, frame.width, frame.height);
-  let scan = scanOutput(pixelsOut.data, frame.width, frame.height);
+  const pixelsOut = draw.getImageData(0, 0, output.width, output.height);
+  let scan = scanOutput(pixelsOut.data, output.width, output.height);
   const touchesFrame = scan.edge;
   if (!scan.transparent) {
-    // A fully opaque source may fill an emoji frame even with white removal disabled.
-    draw.clearRect(0, 0, frame.width, 1);
-    draw.clearRect(0, frame.height - 1, frame.width, 1);
-    draw.clearRect(0, 0, 1, frame.height);
-    draw.clearRect(frame.width - 1, 0, 1, frame.height);
-    pixelsOut = draw.getImageData(0, 0, frame.width, frame.height);
-    scan = scanOutput(pixelsOut.data, frame.width, frame.height);
+    // Fully opaque emoji need a transparent rim, at either export density.
+    const { width, height } = output;
+    draw.clearRect(0, 0, width, outputScale);
+    draw.clearRect(0, height - outputScale, width, outputScale);
+    draw.clearRect(0, 0, outputScale, height);
+    draw.clearRect(width - outputScale, 0, outputScale, height);
+    pixelsOut.data.set(draw.getImageData(0, 0, width, height).data);
+    scan = scanOutput(pixelsOut.data, width, height);
+  }
+  if (outputScale === 4) {
+    const png = await encodePNG(pixelsOut.data, output.width, output.height);
+    source.width = source.height = output.width = output.height = 1;
+    return { png };
   }
   const blank = !bounds || bounds.count < Math.max(3, sw * sh * .0005) || scan.visible < 3;
   const boundary = !!bounds && (bounds.x === 0 || bounds.y === 0 || bounds.x + bounds.w === sw || bounds.y + bounds.h === sh);

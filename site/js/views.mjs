@@ -1,3 +1,4 @@
+import { letteringHint, letteringLabel } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt, newSeriesPrompt } from './consultation.mjs';
 import { seriesFields, kinds, specs, statuses, protagonists } from './model.mjs';
 import { imageCounts } from './production.mjs';
@@ -223,7 +224,7 @@ export function workDetail(work, series, commands, guideOpen) {
     actions(link('ChatGPTで相談する', routes.consult(work), next ? primary : 'button'), nextLink)), flow,
     actions(work.designs.some(item => item.number === work.lastImageNumber && item.imageId)
       ? link('続きから再開（' + work.lastImageNumber + '）', routes.image(work, work.lastImageNumber)) : null,
-      link('画像一覧を開く', routes.review(work))),
+      link('画像一覧を開く', routes.review(work)), link(letteringLabel, routes.lettering(work), 'button')), note(letteringHint),
     actions(link('ChatGPTの答えを取り込む', routes.import(work)),
       link('設計JSONを書き出す', routes.export(work))),
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
