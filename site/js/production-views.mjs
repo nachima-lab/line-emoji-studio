@@ -1,5 +1,5 @@
 import { recropTool } from './image-edit-tools.mjs';
-import { batchCounts, batchFor, sheetCapacity, sheetLabel, defaultFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { batchCounts, batchFor, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
@@ -155,7 +155,8 @@ export function sheetView(work, commands, runtime, index = null) {
       result.textContent = 'シートを読み込んでいます…';
       const source = await sourceFile(selectedFile);
       if (token !== generation || !preview.isConnected) return;
-      const split = await runtime.run({ blob: source.blob, type: work.type, settings: defaultFrame, layout: batch },
+      const defaults = importFrame(commands.getWork(work.id));
+      const split = await runtime.run({ blob: source.blob, type: work.type, settings: defaults, layout: batch },
         progress => { if (token === generation) result.textContent = progress; });
       if (token !== generation || !preview.isConnected) return;
       const assignments = [];
@@ -173,10 +174,10 @@ export function sheetView(work, commands, runtime, index = null) {
         const notice = el('div', {}, warnings.map(warning => el('p', { class: 'error' }, warning)));
         let url = runtime.url(cell.png);
         const image = el('img', { class: 'image-checker', src: url, alt: 'セル ' + (i + 1) + ' の分割結果' });
-        const assignment = number ? { number, source: 0, crop: cell.crop, result: cell.result } : null;
+        const assignment = number ? { number, source: 0, crop: cell.crop, threshold: defaults.threshold, result: cell.result } : null;
         if (assignment) assignments.push(assignment);
         const tool = assignment ? recropTool({ original: source.blob }, () => assignment.crop, async crop => {
-          const output = await runtime.run({ blob: source.blob, type: work.type, settings: { ...defaultFrame, crop } });
+          const output = await runtime.run({ blob: source.blob, type: work.type, settings: { ...defaults, crop } });
           Object.assign(assignment, { crop, result: output.result });
           runtime.release(url);
           url = runtime.url(output.png);
@@ -250,12 +251,13 @@ export function looseView(work, commands, runtime, fromLettering = false) {
     const sources = [];
     const entries = [];
     const keepLayout = keep.checked;
+    const defaults = importFrame(commands.getWork(work.id));
     for (const [i, file] of files.entries()) {
       try {
         result.textContent = i + 1 + '/' + files.length + '枚目を確認中 — ' + file.name;
         const source = await sourceFile(file);
         if (token !== generation || !preview.isConnected) return;
-        const processed = await runtime.run({ blob: source.blob, type: work.type, settings: defaultFrame, keepLayout });
+        const processed = await runtime.run({ blob: source.blob, type: work.type, settings: defaults, keepLayout });
         if (token !== generation || !preview.isConnected) return;
         sources.push({ ...source, width: processed.width, height: processed.height });
         entries.push({ source: sources.length - 1, name: file.name, number: numberFromFile(file.name, work), processed });
@@ -288,7 +290,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
       message(box);
       try {
         await commands.registerImages(work.id, sources, assignments.map(entry =>
-          ({ number: entry.number, source: entry.source, crop: entry.processed.crop, result: entry.processed.result, keepLayout })), 'loose');
+          ({ number: entry.number, source: entry.source, crop: entry.processed.crop, result: entry.processed.result, threshold: defaults.threshold, keepLayout })), 'loose');
         result.textContent = assignments.length + '件を登録しました。登録済み画像は差し替えました。';
         preview.replaceChildren();
         field.value = '';

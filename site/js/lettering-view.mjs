@@ -1,4 +1,4 @@
-import { cropWithin } from './image-pixels.mjs';
+import { processImage } from './image-render.mjs';
 import { specs } from './model.mjs';
 import { settingsFor } from './production.mjs';
 import { routes } from './router.mjs';
@@ -22,7 +22,6 @@ export function letteringView(work, commands, runtime, number) {
   const box = errorBox();
   const result = el('div');
   const choices = [];
-  const sourceUrls = new Map();
   const thumbnailStatus = el('p', { role: 'status' });
   let busy = false;
   let downloadUrl;
@@ -70,38 +69,35 @@ export function letteringView(work, commands, runtime, number) {
         + (loaded + failed < choices.length ? ' 残りを読み込んでいます。' : '')
         + (failed ? ' ' + failed + '枚を読み込めませんでした。' : '');
   }
-  function loadThumbnail(row) {
+  async function loadThumbnail(row) {
     const { item, thumb, crop, failure, retry } = row;
-    function fail(reason) {
-      row.state = 'failed';
-      failure.textContent = item.number + ' ' + reason;
-      failure.hidden = retry.hidden = false;
-      showThumbnailProgress();
-    }
     row.state = 'loading';
     failure.hidden = retry.hidden = true;
-    const source = commands.getImage(item.imageId);
-    if (!source?.original) {
-      fail('登録した原画を開けません。');
-      return;
-    }
-    if (!sourceUrls.has(item.imageId)) sourceUrls.set(item.imageId, runtime.url(source.original));
-    thumb.onload = () => {
+    showThumbnailProgress();
+    try {
+      const source = commands.getImage(item.imageId);
+      if (!source?.original) throw new Error('登録した原画を開けません。');
+      // Native image decoding avoids waiting on a background worker on iPhone.
+      const { png } = await processImage({ blob: source.original, type: work.type, settings: settingsFor(item), nativeDecode: true });
       if (!grid.isConnected) return;
-      const { naturalWidth: width, naturalHeight: height } = thumb;
-      const area = cropWithin(settingsFor(item).crop, width, height);
-      crop.style.width = 'min(100%, ' + 4.5 * area.w / area.h + 'rem)';
-      crop.style.aspectRatio = area.w + '/' + area.h;
-      for (const [key, value] of Object.entries({ width: width / area.w, height: height / area.h,
-        left: -area.x / area.w, top: -area.y / area.h })) thumb.style[key] = value * 100 + '%';
+      thumb.src = runtime.url(png);
       thumb.hidden = crop.hidden = false;
       row.state = 'loaded';
-      showThumbnailProgress();
-    };
-    thumb.onerror = () => { if (grid.isConnected) fail('このブラウザで原画を読み込めませんでした。'); };
-    thumb.removeAttribute('src');
-    thumb.src = sourceUrls.get(item.imageId);
+    } catch (error) {
+      if (!grid.isConnected) return;
+      row.state = 'failed';
+      failure.textContent = item.number + ' ' + error.message;
+      failure.hidden = retry.hidden = false;
+    }
     showThumbnailProgress();
+  }
+  async function loadThumbnails() {
+    for (const row of choices) {
+      if (!grid.isConnected) break;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (!grid.isConnected) break;
+      await loadThumbnail(row);
+    }
   }
   function selectAll(value) {
     for (const { control } of choices) control.checked = value;
@@ -150,7 +146,7 @@ export function letteringView(work, commands, runtime, number) {
   }, 'primary');
   size.addEventListener('change', refresh);
   refresh();
-  queueMicrotask(() => { if (grid.isConnected) choices.forEach(loadThumbnail); });
+  queueMicrotask(() => { if (grid.isConnected) void loadThumbnails(); });
   showThumbnailProgress();
   return [title(single ? single.number + ' の画像を保存する' : letteringLabel),
     note('位置・倍率・透過・消しゴムの調整を反映したPNGを書き出します。外部アプリで文字を入れるなら4倍、そのまま提出する画像が必要なら提出サイズを選んでください。'),

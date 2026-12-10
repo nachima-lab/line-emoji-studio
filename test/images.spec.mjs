@@ -637,10 +637,9 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await page.getByRole('button', { name: 'この画像をOKにする', exact: true }).click();
   await expect(page.getByText('確認状態 — OK', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '下端を上げる', exact: true }).click();
-  await expect(page.getByText(/絵が切り出しの境界（下）に触れています/)).toBeVisible();
+  await expect(page.getByText(/絵が切り出しの境界（下）に触れています/)).toHaveCount(0);
   await page.getByRole('button', { name: 'この画像をOKにする', exact: true }).click();
-  await expect(page.getByText('確認済みの注意点', { exact: true })).toBeVisible();
-  await expect(page.getByText(/絵が切り出しの境界（下）に触れています/)).toBeHidden();
+
 });
 
 imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サイズと配置を比較して戻す', async ({ profile: { page } }) => {
@@ -727,4 +726,68 @@ imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サ�
   const returned = await page.getByAltText('提出用PNGのプレビュー').evaluate(async img =>
     Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
   expect((await bounds(returned)).rect.every((value, index) => Math.abs(value - expected.rect[index]) <= 1)).toBe(true);
+});
+
+imageTest('背景ムラの境界警告、推定値と作品内のしきい値継承、調整後サムネイル', async ({ profile: { page } }) => {
+  imageTest.setTimeout(90000);
+  const workUrl = await makeSet(page);
+  await loose(page);
+  const makeImage = async (kind) => Buffer.from(await page.evaluate(kind => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 100;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ebebeb';
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = '#d5d5d5';
+    ctx.fillRect(6, 0, kind === 'threshold' ? 22 : 1, 1);
+    ctx.fillStyle = '#164f96';
+    ctx.fillRect(25, kind === 'cut' ? 0 : 35, 35, 35);
+    return canvas.toDataURL().split(',')[1];
+  }, kind), 'base64');
+  const files = [file('001.png', await makeImage('noise')), file('002.png', await makeImage('threshold')), file('003.png', await makeImage('cut'))];
+  const register = async files => {
+    await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(files);
+    await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
+  };
+  await register(files);
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  const warning = /絵が切り出しの境界（上）に触れています/;
+  await expect(page.getByText('3件の判定が完了しました。', {exact:true})).toBeVisible();
+  await expect(numberCard(page,'001').getByText(warning)).toHaveCount(0);
+  await expect(numberCard(page,'003').getByText(warning)).toBeVisible();
+  await numberCard(page,'002').getByRole('link', {name:'この画像を調整'}).click();
+  await expect(page.getByText(warning)).toBeVisible();
+  await openPanel(page, '白背景の透過設定');
+  await expect(page.getByRole('button', { name: /背景から推定したしきい値/ })).toBeVisible();
+  const threshold = page.getByLabel('白を消すしきい値（128〜255）');
+  await threshold.fill('210');
+  await threshold.blur();
+  await expect(page.getByText(warning)).toHaveCount(0);
+  await page.getByRole('button', {name:'右に移動',exact:true}).click();
+  await expect(page.getByText(/原画換算 X 4px/)).toBeVisible();
+  const pixels = async image => image.evaluate(async img => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rgba)));
+  });
+  const adjusted = await pixels(page.getByAltText('提出用PNGのプレビュー'));
+  await page.goto(workUrl);
+  await page.getByRole('link', {name:'文字入れ用の画像を保存する',exact:true}).click();
+  await expect(page.getByText('3/3枚のサムネイルを表示しました。', {exact:true})).toBeVisible();
+  const second = page.locator('.lettering-grid label').filter({ has: page.getByLabel('002 を選ぶ') }).locator('img');
+  expect(await pixels(second)).toEqual(adjusted);
+  await page.goto(workUrl);
+  await loose(page);
+  await register(file('004.png', await makeImage('noise')));
+  await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await numberCard(page,'004').getByRole('link', {name:'この画像を調整'}).click();
+  await openPanel(page, '白背景の透過設定');
+  await expect(threshold).toHaveValue('210');
+  await page.getByRole('button', {name:'透過を初期値でやり直す',exact:true}).click();
+  await expect(threshold).toHaveValue('242');
 });

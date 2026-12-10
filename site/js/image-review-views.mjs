@@ -90,7 +90,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     const after = { ...before, ...patch };
     if (Object.keys(patch).every(key => JSON.stringify(before[key] ?? null) === JSON.stringify(after[key] ?? null))) return false;
     try {
-      commands.changeFrames(work.id, [item.number], () => patch);
+      commands.changeFrames(work.id, [item.number], () => patch, patch.threshold);
       if (remember) rememberGeometry(before, after);
       result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
       updateAdjustmentControls();
@@ -210,6 +210,9 @@ export function imageEditor(series, work, item, commands, runtime) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
         persistAssessment = false;
       }
+      const proposed = rendered.result.suggestedThreshold;
+      suggestion.hidden = proposed == null || proposed >= settings.threshold;
+      suggestion.textContent = '背景から推定したしきい値 ' + proposed + ' を試す';
       updateWarnings();
       progress.textContent = '提出用PNGのプレビューを更新しました。';
       if (rendered.result.blank) progress.textContent += ' 空白の画像はOKにできません。';
@@ -261,6 +264,13 @@ export function imageEditor(series, work, item, commands, runtime) {
     }
     change({ crop });
   }
+  const suggestion = button('', () => {
+    const value = preview?.result.suggestedThreshold;
+    if (value == null) return;
+    threshold.value = value;
+    change({ threshold: value });
+  });
+  suggestion.hidden = true;
   const threshold = el('input', { type: 'number', min: '128', max: '255', inputmode: 'numeric', onchange: event => {
     const value = event.target.valueAsNumber;
     if (!Number.isInteger(value) || value < 128 || value > 255) {
@@ -389,6 +399,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       eraser ? button('不要な映り込みを消す', eraser.open) : null), recrop?.dialog, eraser?.dialog,
     el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
       labeled('白背景を透過する', transparent), labeled('白を消すしきい値（128〜255）', threshold),
+      note('この作品で最後に設定した値は、次に取り込む画像の初期値になります。推定値はボタンを押したときだけ使います。'), suggestion,
       button('透過を初期値でやり直す', () => {
         transparent.checked = true;
         threshold.value = defaultFrame.threshold;

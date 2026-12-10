@@ -187,3 +187,47 @@ export function applyStrokes(pixels, context, strokes, crop, width, height) {
   }
   if (layer !== undefined) maskPixels(pixels, context.getImageData(0, 0, width, height).data);
 }
+
+export function cropBoundarySides(data, width, height, { threshold, transparent }) {
+  function touches(start, step, length) {
+    const needed = Math.max(3, Math.ceil(length * .012));
+    let run = 0;
+    for (let i = 0; i < length; i++) {
+      const p = 4 * (start + step * i);
+      const low = Math.min(data[p], data[p + 1], data[p + 2]);
+      const high = Math.max(data[p], data[p + 1], data[p + 2]);
+      const paleNeutral = low >= 225 && high - low <= 16;
+      if (data[p + 3] >= 128 && !paleNeutral && (transparent || low < threshold)) {
+        if (++run >= needed) return true;
+      } else run = 0;
+    }
+    return false;
+  }
+  return [[0, 1, width, '上'], [width - 1, width, height, '右'],
+    [(height - 1) * width, 1, width, '下'], [0, width, height, '左']]
+    .filter(([start, step, length]) => touches(start, step, length)).map(([, , , side]) => side);
+}
+
+export function suggestedWhiteThreshold(data, width, height) {
+  const histogram = new Uint32Array(256);
+  let total = 0, likelyBackground = 0;
+  function sample(index) {
+    const p = index * 4;
+    total++;
+    const low = Math.min(data[p], data[p + 1], data[p + 2]);
+    const high = Math.max(data[p], data[p + 1], data[p + 2]);
+    if (data[p + 3] >= 240 && low >= 200 && high - low <= 16) {
+      histogram[low]++;
+      likelyBackground++;
+    }
+  }
+  for (let x = 0; x < width; x++) { sample(x); sample((height - 1) * width + x); }
+  for (let y = 1; y < height - 1; y++) { sample(y * width); sample(y * width + width - 1); }
+  if (likelyBackground < total * .8) return null;
+  let observed = 0;
+  for (let value = 200; value < histogram.length; value++) {
+    observed += histogram[value];
+    if (observed >= likelyBackground * .05) return value;
+  }
+  return null;
+}

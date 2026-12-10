@@ -1,4 +1,4 @@
-import { alphaBounds, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
+import { alphaBounds, cropBoundarySides, suggestedWhiteThreshold, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
 import { encodePNG } from './image-png.mjs';
 
 function canvas(width, height) {
@@ -9,22 +9,25 @@ function canvas(width, height) {
   return result;
 }
 
-async function readImage(blob) {
-  if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
+async function readImage(blob, nativeDecode = false) {
+  if (!nativeDecode && typeof createImageBitmap === 'function') return createImageBitmap(blob);
   const url = URL.createObjectURL(blob);
   const img = new Image();
   try {
-    img.src = url;
-    await img.decode();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('原画をこのブラウザで読み込めませんでした。'));
+      img.src = url;
+    });
     return img;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode }, progress = () => {}) {
   progress('画像を読み込んでいます…');
-  const image = await readImage(blob);
+  const image = await readImage(blob, nativeDecode);
   try {
     if (accessory && fromOutput) {
       const base = await renderCell(image, type, settings);
@@ -74,6 +77,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const context = source.getContext('2d', { willReadFrequently: true });
   context.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, sw, sh);
   const pixels = context.getImageData(0, 0, sw, sh);
+  const suggestedThreshold = suggestedWhiteThreshold(pixels.data, sw, sh);
   const originalScan = scanOutput(pixels.data, sw, sh);
   let bounds = foreground(pixels.data, sw, sh, settings);
   if (settings.strokes?.length) {
@@ -130,8 +134,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     return { png };
   }
   const blank = !bounds || bounds.count < Math.max(3, sw * sh * .0005) || scan.visible < 3;
-  const boundarySides = bounds ? [[bounds.y === 0, '上'], [bounds.x + bounds.w === sw, '右'],
-    [bounds.y + bounds.h === sh, '下'], [bounds.x === 0, '左']].filter(([hit]) => hit).map(([, side]) => side) : [];
+  const boundarySides = cropBoundarySides(pixels.data, sw, sh, settings);
   const boundary = boundarySides.length > 0;
   // For stamps the visible placement already stays inside the guide, even when transparent padding extends past the frame.
   const clipped = !frame.margin && (frame.x < -.01 || frame.y < -.01 || frame.x + frame.w > frame.width + .01 || frame.y + frame.h > frame.height + .01);
@@ -171,5 +174,5 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   }
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, ...(motionImage ? { motionImage, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, ...(motionImage ? { motionImage, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }

@@ -151,11 +151,11 @@ async function start() {
     }
   }
 
-  function reviseDesigns(workId, transform) {
+  function reviseDesigns(workId, transform, workPatch = {}) {
     const work = tables.works.get(workId);
     const designs = work.designs.map(transform);
     if (designs.some((item, index) => item !== work.designs[index])) {
-      stage('works', { ...work, designs: matchDuplicates(designs), updatedAt: now() });
+      stage('works', { ...work, ...workPatch, designs: matchDuplicates(designs), updatedAt: now() });
     }
   }
 
@@ -402,9 +402,9 @@ async function start() {
         await commitNow({ works: [{ ...work, designs: matchDuplicates(designs), updatedAt: now() }] });
       });
     },
-    changeFrames(id, numbers, changes) {
+    changeFrames(id, numbers, changes, lastWhiteThreshold) {
       const targets = new Set(numbers);
-      reviseDesigns(id, item => item.imageId && targets.has(item.number) ? reviseFrame(item, changes(item)) : item);
+      reviseDesigns(id, item => item.imageId && targets.has(item.number) ? reviseFrame(item, changes(item)) : item, lastWhiteThreshold === undefined ? {} : { lastWhiteThreshold });
     },
     recordReviews(id, entries, status, manual) {
       const values = new Map(entries.map(entry => [entry.number, entry.result]));

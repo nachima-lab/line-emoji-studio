@@ -166,8 +166,8 @@ dialog::backdrop { background: #172a26aa; }
 .lettering-grid label { display: grid; justify-items: center; gap: .25rem; margin: 0; padding: .4rem; border: 2px solid var(--line); border-radius: .6rem; text-align: center; }
 .lettering-grid label:has(input:checked) { border-color: var(--accent); background: #e0eee1; }
 .lettering-choice { width: 100%; display: grid; justify-items: center; }
-.lettering-crop { display: block; position: relative; overflow: hidden; }
-.lettering-crop img { position: absolute; max-width: none; }
+.lettering-crop { display: block; max-width: 100%; }
+.lettering-crop img { display: block; max-width: 100%; max-height: 4.5rem; width: auto; height: auto; }
 
 .visible-image-bounds { position: absolute; pointer-events: none; border: 1px solid #007cae; outline: 1px solid #fff; }
 .image-motion:not([hidden]) ~ .visible-image-bounds { visibility: hidden; }

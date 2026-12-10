@@ -7,6 +7,7 @@ export const imageCounts = work => ({
   ok: work.designs.filter(item => item.imageId && item.imageReview === 'ok').length
 });
 export const defaultFrame = { scale: 1, x: 0, y: 0, threshold: 242, transparent: true };
+export const importFrame = work => ({ ...defaultFrame, threshold: work.lastWhiteThreshold ?? defaultFrame.threshold });
 export const settingsFor = item => ({ ...defaultFrame, ...item.imageProduction?.settings });
 
 export const batchCounts = [4, 8, 12, 16, 24, 32, 40];
@@ -106,7 +107,7 @@ export function registerImageRows(work, sources, assignments, origin) {
     if (item.imageId) replaced.add(item.imageId);
     return { ...item, imageId: images[entry.source].id, imageReview: 'pending',
       imageProduction: { origin: item.imageId ? 'replacement' : origin, input: origin, importedAt: at,
-        sourceCrop: entry.crop, settings: { ...defaultFrame, crop: entry.crop, ...(entry.keepLayout ? { keepLayout: true, transparent: false } : {}) }, result: entry.result,
+        sourceCrop: entry.crop, settings: { ...importFrame(work), threshold: entry.threshold ?? importFrame(work).threshold, crop: entry.crop, ...(entry.keepLayout ? { keepLayout: true, transparent: false } : {}) }, result: entry.result,
         reviewHistory: reviewEntry(item, 'pending', item.imageId ? '差し替えで未確認に戻した' : '画像を登録した', at) } };
   });
   const removed = [...replaced].filter(id => !designs.some(item => item.imageId === id));
