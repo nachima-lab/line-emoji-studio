@@ -1,4 +1,4 @@
-import { cropWithin, applyStrokes, foreground } from './image-pixels.mjs';
+import { alphaBounds, cropWithin, applyStrokes, foreground } from './image-pixels.mjs';
 import { el, button, heading, note, actions, labeled, errorBox, message } from './ui.mjs';
 
 let dialogSequence = 0;
@@ -75,7 +75,9 @@ export function recropTool(source, originalCrop, save) {
 export function eraserTool(source, getSettings, save) {
   const canvas = el('canvas', { 'aria-label': '消しゴムの作業画像' });
   const cursor = el('div', { class: 'brush-cursor', hidden: '', 'aria-hidden': 'true' });
-  const surface = el('div', { class: 'eraser-surface' }, canvas, cursor);
+  const limit = el('span', { class: 'visible-image-bounds', hidden: '', 'aria-hidden': 'true' });
+  const showLimit = el('input', { type: 'checkbox', onchange: () => paint() });
+  const surface = el('div', { class: 'eraser-surface' }, canvas, limit, cursor);
   const viewport = el('div', { class: 'eraser-viewport image-checker' }, surface);
   const box = errorBox();
   const result = el('p', { role: 'status' });
@@ -88,7 +90,7 @@ export function eraserTool(source, getSettings, save) {
   let original, crop, previous, strokes, redo, active, zoom, busy, drawing;
   const ask = el('div', { hidden: '' });
   const dialog = panel('不要な映り込みを消す', note('「戻す」でなぞった場所だけ、作業開始前の画像に戻します。'),
-    viewport, result, box);
+    labeled('移動に使う絵の範囲を表示する（不透明度128以上）', showLimit), viewport, result, box);
   function paint() {
     if (!original) return;
     const layer = (previous.at(-1)?.layer ?? 0) + 1;
@@ -96,6 +98,11 @@ export function eraserTool(source, getSettings, save) {
     const pixels = new ImageData(new Uint8ClampedArray(original.data), canvas.width, canvas.height);
     applyStrokes(pixels.data, brush, [...previous, ...edits], crop, canvas.width, canvas.height);
     context.putImageData(pixels, 0, 0);
+    const shown = showLimit.checked && (alphaBounds(pixels.data, canvas.width, canvas.height)
+      ?? alphaBounds(pixels.data, canvas.width, canvas.height, 16));
+    limit.hidden = !shown;
+    if (shown) for (const [key, value] of Object.entries({ left: shown.x / canvas.width, top: shown.y / canvas.height,
+      width: shown.w / canvas.width, height: shown.h / canvas.height })) limit.style[key] = value * 100 + '%';
     undo.disabled = !strokes.length;
     again.disabled = !redo.length;
   }

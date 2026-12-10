@@ -106,7 +106,7 @@ export function tagSuggestions(item, categories) {
 }
 
 export function submissionKey(work) {
-  return JSON.stringify([work.name, work.type, work.count, work.submission ?? {}, publication(work),
+  return JSON.stringify(['margin-advisory', work.name, work.type, work.count, work.submission ?? {}, publication(work),
     work.designs.map(item => [item.number, item.imageId, item.imageReview, settingsFor(item)])]);
 }
 
@@ -198,7 +198,7 @@ export function measureChecks(work, records, zipBytes) {
       else hashes.set(m.hash, item.number);
     }
     if (item && m.margins) {
-      if (work.type === 'sticker' && Math.min(...m.margins) < 10) issue('余白', name + ' — 透明な余白の最小値が ' + Math.min(...m.margins) + 'pxです。');
+      if (work.type === 'sticker' && Math.min(...m.margins) < 10) issue('余白', name + ' — 透明な余白の最小値が ' + Math.min(...m.margins) + 'pxです。推奨は10px以上です。', true);
       if (work.type === 'emoji' && Math.max(Math.min(m.margins[0], m.margins[2]), Math.min(m.margins[1], m.margins[3])) > 20) {
         issue('余白', name + ' — 余白が広めです。見え方を確認してください。', true);
       }

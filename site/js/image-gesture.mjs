@@ -7,13 +7,13 @@ export function movePosition(type, frame, settings, dx, dy) {
   if (type !== 'sticker') return { x: rounded(settings.x + dx), y: rounded(settings.y + dy) };
   // Start at the visible position, even if an older saved offset exceeds the limit.
   function axis(total, size, origin, delta, saved, min, max) {
-    if (!delta) return saved;
     const center = (total - size) / 2;
+    if (!delta) return settings.edgePlacement ? saved : (origin - center) / frame.fit;
     const next = rounded((origin - center) / frame.fit + delta);
     return Math.min((max - center) / frame.fit, Math.max((min - center) / frame.fit, next));
   }
   const { left, right, top, bottom } = frame.travel;
-  return { x: axis(frame.width, frame.w, frame.x, dx, settings.x, left, right),
+  return { edgePlacement: true, x: axis(frame.width, frame.w, frame.x, dx, settings.x, left, right),
     y: axis(frame.height, frame.h, frame.y, dy, settings.y, top, bottom) };
 }
 
@@ -40,6 +40,7 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
     const scale = frame.scale / active.frame.scale;
     art.style.transform = 'translate3d(' + (frame.x - active.frame.x) * active.ratio + 'px,'
       + (frame.y - active.frame.y) * active.ratio + 'px,0) scale(' + scale + ')';
+    layer.style.clipPath = 'inset(' + frame.renderInset / frame.height * 100 + '% ' + frame.renderInset / frame.width * 100 + '%)';
     layer.hidden = false;
     image.style.visibility = 'hidden';
   }
@@ -47,7 +48,7 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
   function calculate() {
     const { frame, ratio, pinch, start, settings } = gesture;
     const [location] = pointers.values();
-    if (pinch) return { scale: clampScale(gesture.base.scale * distance() / pinch), x: gesture.base.x, y: gesture.base.y };
+    if (pinch) return { ...gesture.base, scale: clampScale(gesture.base.scale * distance() / pinch) };
     if (location.x === start.x && location.y === start.y) return {};
     return dragPosition(type, frame, settings, location.x - start.x, location.y - start.y, ratio);
   }

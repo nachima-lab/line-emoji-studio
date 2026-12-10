@@ -25,10 +25,14 @@ export function foreground(data, width, height, { transparent = true, threshold 
       if (index < visited.length - width) visit(index + width);
     }
   }
+  return alphaBounds(data, width, height, 16, transparent ? 256 : threshold);
+}
+
+export function alphaBounds(data, width, height, minimum = 128, threshold = 256) {
   let left = width, right = -1, top = height, bottom = -1, count = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4;
-    if (data[i + 3] < 16 || (!transparent && Math.min(data[i], data[i + 1], data[i + 2]) >= threshold)) continue;
+    if (data[i + 3] < minimum || Math.min(data[i], data[i + 1], data[i + 2]) >= threshold) continue;
     left = Math.min(left, x); right = Math.max(right, x);
     top = Math.min(top, y); bottom = Math.max(bottom, y);
     count++;
@@ -65,17 +69,31 @@ export function placement(type, source, settings) {
   const w = source.w * scale, h = source.h * scale;
   let x = (width - w) / 2 + settings.x * fit;
   let y = (height - h) / 2 + settings.y * fit;
-  let travel;
+  const strong = source.strong ?? visible;
+  const renderInset = settings.edgePlacement ? 0 : margin;
+  const travel = placementLimits(width, height, scale, strong);
   if (stamp) {
-    travel = {
-      left: margin - visible.x * scale, top: margin - visible.y * scale,
-      right: width - margin - (visible.x + visible.w) * scale,
-      bottom: height - margin - (visible.y + visible.h) * scale
-    };
-    x = Math.min(travel.right, Math.max(travel.left, x));
-    y = Math.min(travel.bottom, Math.max(travel.top, y));
+    const limits = settings.edgePlacement ? travel : placementLimits(width, height, scale, visible, margin);
+    x = Math.min(limits.right, Math.max(limits.left, x));
+    y = Math.min(limits.bottom, Math.max(limits.top, y));
   }
-  return { width, height, margin, x, y, w, h, scale, fit, ...(travel ? { travel } : {}) };
+  return { width, height, margin, renderInset, x, y, w, h, scale, fit, travel,
+    visible: { x: x + strong.x * scale, y: y + strong.y * scale, w: strong.w * scale, h: strong.h * scale } };
+}
+
+export function placementLimits(width, height, scale, box, inset = 0) {
+  return { left: inset - box.x * scale, top: inset - box.y * scale,
+    right: width - inset - (box.x + box.w) * scale, bottom: height - inset - (box.y + box.h) * scale };
+}
+
+export function moveCropEdge(crop, edge, delta, width, height) {
+  let { x, y } = crop;
+  let right = x + crop.w, bottom = y + crop.h;
+  if (edge === 'left') x = Math.max(0, Math.min(right - 1, x + delta));
+  if (edge === 'right') right = Math.max(x + 1, Math.min(width, right + delta));
+  if (edge === 'top') y = Math.max(0, Math.min(bottom - 1, y + delta));
+  if (edge === 'bottom') bottom = Math.max(y + 1, Math.min(height, bottom + delta));
+  return { x, y, w: right - x, h: bottom - y };
 }
 
 export function scanOutput(data, width, height) {

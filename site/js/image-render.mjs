@@ -1,4 +1,4 @@
-import { foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
+import { alphaBounds, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
 import { encodePNG } from './image-png.mjs';
 
 function canvas(width, height) {
@@ -86,7 +86,10 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const box = settings.transparent && bounds && !returned ? bounds : { x: 0, y: 0, w: sw, h: sh };
   const visible = !accessory && type === 'sticker' && (!settings.transparent || returned)
     ? foreground(pixels.data, sw, sh, { transparent: false, threshold: 256 }) : null;
+  const strong = alphaBounds(pixels.data, sw, sh);
   const sourceSize = { w: box.w / sample, h: box.h / sample,
+    ...(strong ? { strong: { x: (strong.x - box.x) / sample, y: (strong.y - box.y) / sample,
+      w: strong.w / sample, h: strong.h / sample } } : {}),
     ...(returned ? { fullFrame: { w: image.width, h: image.height } } : {}),
     ...(visible ? { visible: { x: visible.x / sample, y: visible.y / sample, w: visible.w / sample, h: visible.h / sample } } : {}) };
   const frame = placement(type, sourceSize, settings);
@@ -101,9 +104,9 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   draw.imageSmoothingQuality = 'high';
   draw.save();
   draw.scale(outputScale, outputScale);
-  if (frame.margin) {
+  if (frame.renderInset && !accessory) {
     draw.beginPath();
-    draw.rect(frame.margin, frame.margin, frame.width - 2 * frame.margin, frame.height - 2 * frame.margin);
+    draw.rect(frame.renderInset, frame.renderInset, frame.width - 2 * frame.renderInset, frame.height - 2 * frame.renderInset);
     draw.clip();
   }
   draw.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
@@ -127,13 +130,15 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     return { png };
   }
   const blank = !bounds || bounds.count < Math.max(3, sw * sh * .0005) || scan.visible < 3;
-  const boundary = !!bounds && (bounds.x === 0 || bounds.y === 0 || bounds.x + bounds.w === sw || bounds.y + bounds.h === sh);
+  const boundarySides = bounds ? [[bounds.y === 0, '上'], [bounds.x + bounds.w === sw, '右'],
+    [bounds.y + bounds.h === sh, '下'], [bounds.x === 0, '左']].filter(([hit]) => hit).map(([, side]) => side) : [];
+  const boundary = boundarySides.length > 0;
   // For stamps the visible placement already stays inside the guide, even when transparent padding extends past the frame.
   const clipped = !frame.margin && (frame.x < -.01 || frame.y < -.01 || frame.x + frame.w > frame.width + .01 || frame.y + frame.h > frame.height + .01);
   const warnings = [
     ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
-    ...(!blank && boundary ? ['絵が切り出しの境界に触れています。位置ずれや切れを確認してください。'] : []),
-    ...(!blank && (clipped || touchesFrame) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
+    ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。位置ずれや切れを確認してください。'] : []),
+    ...(!blank && (clipped || touchesFrame || (frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
   ];
   let left = frame.width, top = frame.height, right = -1, bottom = -1;
   for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
@@ -142,10 +147,14 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
   const margins = right < 0 ? null : [top, frame.width - 1 - right, frame.height - 1 - bottom, left];
-  // Use geometry so a subpixel step inward clears the warning immediately.
-  if (!blank && frame.margin && [frame.x - frame.travel.left, frame.travel.right - frame.x,
-    frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7)) {
-    warnings.push('絵が10pxの余白ガイドに触れています。余白を増やすには内側へ動かしてください。');
+  if (!blank && frame.margin) {
+    const { x, y, w, h } = frame.visible;
+    const nearest = Math.min(x, y, frame.width - x - w, frame.height - y - h);
+    if (nearest < frame.margin - 1e-7) {
+      warnings.push('絵が10pxの余白ガイドを超えています。公式の推奨は10px以上の余白です。');
+    } else if (nearest < frame.margin + 1e-7) {
+      warnings.push('絵が10pxの余白ガイドに触れています。余白を増やすには内側へ動かしてください。');
+    }
   }
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
   const hash = !blank && globalThis.crypto?.subtle

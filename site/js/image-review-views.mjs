@@ -4,23 +4,23 @@ import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
 import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, reviseFrame, reviewImage } from './production.mjs';
-import { cropWithin, placement } from './image-pixels.mjs';
+import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select } from './ui.mjs';
 
-function judgment(result, duplicate = []) {
+function judgment(result, duplicate = [], quiet = false) {
   if (!result) return note('画像を判定しています…');
   if (result.error) return el('p', { class: 'error' }, '判定できません — ' + result.error);
   const warnings = [...(result.warnings ?? [])];
   if (result.format !== 'PNG') warnings.push('形式がPNGではありません。');
   if (!result.transparent) warnings.push('透過がありません。');
   if (duplicate.length) warnings.push('重複 — ' + duplicate.join('、') + ' と同じ出力');
-  return warnings.length ? el('ul', { class: 'judgment' }, warnings.map(text => el('li', { class: 'error' }, text))) : null;
+  return warnings.length ? el('ul', { class: 'judgment' }, warnings.map(text => el('li', quiet ? {} : { class: 'error' }, text))) : null;
 }
 
 const rounded = value => Math.round(value * 100) / 100;
-const geometry = ({ x, y, scale, crop }) => ({ x, y, scale, crop: crop ?? null });
+const geometry = ({ x, y, scale, crop, edgePlacement }) => ({ x, y, scale, crop: crop ?? null, edgePlacement: edgePlacement ?? null });
 const sourceKey = ({ crop, transparent, threshold, strokes, keepLayout }) => JSON.stringify([crop, transparent, threshold, strokes, keepLayout]);
 const sameGeometry = (left, right) => JSON.stringify(geometry(left)) === JSON.stringify(geometry(right));
 
@@ -53,7 +53,12 @@ export function imageEditor(series, work, item, commands, runtime) {
   const stamp = work.type === 'sticker';
   const spec = specs[work.type];
   const guide = stamp ? marginGuide(spec) : null;
-  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, guide);
+  const visibleBox = el('span', { class: 'visible-image-bounds', 'aria-hidden': 'true', hidden: '' });
+  const showBounds = el('input', { type: 'checkbox', onchange: event => {
+    visibleBox.hidden = !event.target.checked || !preview;
+  } });
+  const targetEdge = stamp ? select('端寄せの基準', 'targetEdge', { guide: '余白ガイド（内側10px）', frame: '提出枠の端' }, 'guide') : null;
+  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, guide, visibleBox);
   const surface = el('div', { class: 'image-preview' }, plane);
   const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
     stamp ? el('br') : null, stamp ? '点線は内側10pxの余白ガイドです。' : null);
@@ -98,24 +103,54 @@ export function imageEditor(series, work, item, commands, runtime) {
   }
   const stopMotion = imageGesture(plane, image, motionLayer, art, work.type, () =>
     preview && { frame: preview.frame, sourceSize: preview.sourceSize, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
+  function measuredFrame(settings) {
+    if (measuredSource?.key === sourceKey(settings)) return placement(work.type, measuredSource.size, settings);
+    result.textContent = 'プレビューが更新されてから移動してください。';
+    return null;
+  }
   function adjust(key, delta) {
     const settings = settingsFor(current());
-    let value;
-    if (key === 'scale') value = clampScale(settings.scale + delta);
-    else if (!stamp) value = rounded(settings[key] + delta);
-    else {
-      if (measuredSource?.key !== sourceKey(settings)) {
-        result.textContent = 'プレビューが更新されてから移動してください。';
-        return;
-      }
-      const frame = placement(work.type, measuredSource.size, settings);
-      value = movePosition(work.type, frame, settings, key === 'x' ? delta : 0, key === 'y' ? delta : 0)[key];
-    }
-    if (value === settings[key]) {
-      result.textContent = key === 'scale' ? '倍率の調整範囲は0.2〜3倍です。' : '余白ガイドの限界です。反対方向へ移動できます。';
+    if (key === 'scale') {
+      if (!change({ scale: clampScale(settings.scale + delta) })) result.textContent = '倍率の調整範囲は0.2〜3倍です。';
       return;
     }
-    change({ [key]: value });
+    if (!stamp) { change({ [key]: rounded(settings[key] + delta) }); return; }
+    const frame = measuredFrame(settings);
+    if (!frame) return;
+    const patch = movePosition(work.type, frame, settings, key === 'x' ? delta : 0, key === 'y' ? delta : 0);
+    if (!change(patch)) result.textContent = '提出枠の限界です。反対方向へ移動できます。';
+  }
+  function snap(edge) {
+    const settings = settingsFor(current());
+    const frame = measuredFrame(settings);
+    if (!frame) return;
+    const inset = targetEdge?.querySelector('select').value === 'guide' ? frame.margin : 0;
+    const horizontal = edge === 'left' || edge === 'right';
+    const delta = edge === 'left' || edge === 'top' ? inset : -inset;
+    const center = horizontal ? (frame.width - frame.w) / 2 : (frame.height - frame.h) / 2;
+    const patch = { [horizontal ? 'x' : 'y']: (frame.travel[edge] + delta - center) / frame.fit };
+    if (stamp) {
+      const other = horizontal ? 'y' : 'x';
+      patch[other] = (frame[other] - (horizontal ? (frame.height - frame.h) / 2 : (frame.width - frame.w) / 2)) / frame.fit;
+      patch.edgePlacement = true;
+    }
+    if (!change(patch)) result.textContent = 'すでに指定の端にあります。';
+  }
+  const warningDetails = el('details', { hidden: '' }, el('summary', {}, '確認済みの注意点'));
+  const warningNotes = el('div');
+  warningDetails.append(warningNotes);
+  function updateWarnings() {
+    if (!preview) return;
+    const assessed = preview.result;
+    const quiet = current().imageReview === 'ok';
+    const edgeWarnings = assessed.warnings.filter(text => /^提出枠|^提出PNGの端|^絵が10px/.test(text));
+    edgeStatus.textContent = edgeWarnings.join(' ');
+    edgeStatus.hidden = quiet || !edgeWarnings.length;
+    const otherWarnings = assessed.warnings.filter(text => !edgeWarnings.includes(text));
+    const warnings = judgment(quiet ? assessed : { ...assessed, warnings: otherWarnings }, [], quiet);
+    checks.replaceChildren(...(!quiet && warnings ? [warnings] : []));
+    warningDetails.hidden = !quiet || !warnings;
+    warningNotes.replaceChildren(...(quiet && warnings ? [warnings] : []));
   }
   async function schedule(immediate = false) {
     const token = ++sequence;
@@ -164,8 +199,10 @@ export function imageEditor(series, work, item, commands, runtime) {
       plane.style.setProperty('--png-aspect', frame.width + ' / ' + frame.height);
       for (const [key, value] of Object.entries({ left: frame.x / frame.width, top: frame.y / frame.height,
         width: frame.w / frame.width, height: frame.h / frame.height })) art.style[key] = value * 100 + '%';
-      const insetX = frame.margin / frame.width * 100 + '%', insetY = frame.margin / frame.height * 100 + '%';
-      motionLayer.style.clipPath = 'inset(' + insetY + ' ' + insetX + ')';
+      const { x, y, w, h } = frame.visible;
+      for (const [key, value] of Object.entries({ left: x / frame.width, top: y / frame.height,
+        width: w / frame.width, height: h / frame.height })) visibleBox.style[key] = value * 100 + '%';
+      visibleBox.hidden = !showBounds.checked || rendered.result.blank;
       stopMotion();
       preview = rendered;
       measuredSource = { key: sourceKey(settings), size: rendered.sourceSize };
@@ -173,15 +210,8 @@ export function imageEditor(series, work, item, commands, runtime) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
         persistAssessment = false;
       }
-      const edgeWarnings = rendered.result.warnings.filter(text => /^提出枠|^提出PNGの端|^絵が10px/.test(text));
-      edgeStatus.textContent = edgeWarnings.join(' ');
-      edgeStatus.hidden = !edgeWarnings.length;
-      const otherWarnings = rendered.result.warnings.filter(text => !edgeWarnings.includes(text));
-      checks.replaceChildren(...[judgment({ ...rendered.result, warnings: otherWarnings })].filter(Boolean));
+      updateWarnings();
       progress.textContent = '提出用PNGのプレビューを更新しました。';
-      if (frame.margin && (settings.scale > 1.16 || Math.abs(settings.x) + Math.abs(settings.y) > 0)) {
-        progress.textContent += ' スタンプは10pxの余白を保つ範囲で調整します。';
-      }
       if (rendered.result.blank) progress.textContent += ' 空白の画像はOKにできません。';
       controls();
     } catch (error) {
@@ -213,6 +243,11 @@ export function imageEditor(series, work, item, commands, runtime) {
     if (!maxW || !maxH) { result.textContent = '原画を読み込んでから切り出しを変更してください。'; return; }
     const currentCrop = old ?? cropWithin(null, maxW, maxH);
     const shifts = { left: [-4, 0], right: [4, 0], up: [0, -4], down: [0, 4], in: [4, 4], out: [-4, -4] };
+    if (Array.isArray(direction)) {
+      const crop = moveCropEdge(currentCrop, ...direction, maxW, maxH);
+      if (!change({ crop })) result.textContent = 'この辺はこれ以上動かせません。';
+      return;
+    }
     const [dx, dy] = shifts[direction];
     const resize = direction === 'in' || direction === 'out';
     const w = resize ? Math.max(1, Math.min(maxW, currentCrop.w - 2 * dx)) : currentCrop.w;
@@ -298,6 +333,7 @@ export function imageEditor(series, work, item, commands, runtime) {
         await commands.commitImageEdit(work.id, item.number, row => reviewImage(row, to, assessed, false, to === 'fix' ? memo.value : undefined));
         if (to === 'fix') commands.setDraft(memoKey, '');
         result.textContent = item.number + ' を' + reviewLabels[to] + 'にしました。';
+        updateWarnings();
         controls();
       } catch (error) { message(box, error); }
       finally { control.disabled = false; }
@@ -306,7 +342,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       actions(button('この画像をOKにする', event => mark('ok', event)), button('この画像を要修正にする', event => mark('fix', event))));
   }
   const resetPosition = button('最初の位置に戻す', () => {
-    change({ x: 0, y: 0, scale: 1 });
+    change({ x: 0, y: 0, scale: 1, edgePlacement: null });
   });
   function undoAdjustment() {
     const prior = undoStack.at(-1);
@@ -328,6 +364,9 @@ export function imageEditor(series, work, item, commands, runtime) {
     note('枠は原画の中で4pxずつ動かしたり、広げたり狭めたりできます。シートから大きく切り直すときは「元のシートから切り出し直す」を使います。'),
     actions(...[['枠を上へ', 'up'], ['枠を左へ', 'left'], ['枠を右へ', 'right'], ['枠を下へ', 'down'], ['枠を狭める', 'in'], ['枠を広げる', 'out']]
       .map(([label, direction]) => button(label, () => cropChange(direction)))),
+    actions(...[['下端を上げる','bottom',-4], ['下端を下げる','bottom',4], ['上端を下げる','top',4], ['上端を上げる','top',-4],
+      ['左端を右へ','left',4], ['左端を左へ','left',-4], ['右端を左へ','right',-4], ['右端を右へ','right',4]]
+      .map(([label, edge, delta]) => button(label, () => cropChange([edge, delta])))),
     actions(button('切り出し枠を取込時に戻す', () => change({ crop: item.imageProduction?.sourceCrop ?? null })),
       cropUndo));
   return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
@@ -335,13 +374,17 @@ export function imageEditor(series, work, item, commands, runtime) {
     el('div', { class: 'image-adjust-workspace' },
       el('figure', { class: 'image-adjust-preview' }, surface, caption, edgeStatus),
       card(heading('提出PNGの位置と大きさ'), el('div', { class: 'image-layout image-adjust-display' }, options, size), sizeHint,
-        note(stamp ? '見える絵の端が点線に達すると止まります。警告が出たら内側へ動かせます。'
+        note(stamp ? '点線は推奨の10px余白です。見える絵は提出枠の端まで移動でき、点線を超えると警告が出ます。'
           : '絵が切れない範囲で動かしてください。端に触れると警告が出ます。'), step,
         actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
           ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) =>
           button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
+        targetEdge,
+        actions(...[['左端','left'], ['右端','right'], ['上端','top'], ['下端','bottom']].map(([label, edge]) =>
+          button(label + 'に寄せる', () => snap(edge)))),
+        labeled('移動に使う絵の範囲を表示する（不透明度128以上）', showBounds),
         actions(resetPosition, undo), result, progress, box),
-      card(cropControls), numbers, checks),
+      card(cropControls), numbers, checks, warningDetails),
     actions(link('この画像を保存する', routes.lettering(work, item.number), 'button'), recrop ? button('元のシートから切り出し直す', recrop.open) : null,
       eraser ? button('不要な映り込みを消す', eraser.open) : null), recrop?.dialog, eraser?.dialog,
     el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
@@ -355,7 +398,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       button('中央に戻す', () => change({ x: 0, y: 0 })), button('元の状態に戻す', () => {
         transparent.checked = true;
         threshold.value = defaultFrame.threshold;
-        change({ ...defaultFrame, strokes: [], crop: item.imageProduction?.sourceCrop ?? null });
+        change({ ...defaultFrame, edgePlacement: null, strokes: [], crop: item.imageProduction?.sourceCrop ?? null });
       })),
     consultation,
     card(heading('画像の確認'), button('提出PNGの判定を再試行する', () => { persistAssessment = true; void schedule(true); }), reviewResult,
@@ -417,13 +460,14 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       const broken = !!assessed?.error;
       const ok = button('OKにする', () => stateChange([number], 'ok'));
       ok.disabled = !assessed || broken || assessed.blank;
-      const warnings = judgment(assessed, duplicates(number, output));
+      const quiet = item.imageReview === 'ok';
+      const warnings = judgment(assessed, duplicates(number, output), quiet);
       return card(el('h2', {}, number + (item.phrase ? '　' + item.phrase : '')),
         note(item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
         selecting && item.imageId ? labeled(number + ' を選ぶ', input) : null,
         state?.url ? el('img', { class: 'image-checker review-output', alt: number + ' の提出用PNG', src: state.url,
           width: assessed.width, height: assessed.height }) : null,
-        item.imageId && warnings ? el('details', broken || assessed?.blank || assessed?.edge || assessed?.boundary ? { open: '' } : {},
+        item.imageId && warnings ? el('details', !quiet && (broken || assessed?.blank || assessed?.edge || assessed?.boundary) ? { open: '' } : {},
           el('summary', {}, '判定結果と理由'), warnings) : null,
         item.imageId ? actions(link('この画像を調整', routes.image(work, number)), ok,
           button('要修正にする', () => stateChange([number], 'fix'))) : null,

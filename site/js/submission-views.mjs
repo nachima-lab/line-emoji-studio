@@ -59,7 +59,7 @@ export function submissionView(series, work, commands, runtime) {
     const passed = fresh && report.checks.every(check => check.pass);
     const failed = fresh ? report.checks.filter(check => !check.pass).map(check => check.label) : [];
     reason.textContent = busy ? '最終チェックの完了を待っています。'
-      : !fresh ? (report ? '画像または設定が変更されました。再チェックが必要です。' : '最終チェックを実行してください。')
+      : !fresh ? (report ? '画像・設定・判定基準の更新により、再チェックが必要です。' : '最終チェックを実行してください。')
         : !passed ? '未完了 — ' + failed.join('、') : !present ? '合格済みです。ZIPファイルをこの画面で再生成してください。'
           : 'すべて合格しました。提出用ZIPを保存できます。';
     download.disabled = busy || !passed || !present;

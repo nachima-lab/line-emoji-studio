@@ -144,10 +144,10 @@ test('ドラッグの座標換算は縮小表示と倍率に対応し、スタ�
   assert.deepEqual(dragPosition('emoji', frame, settings, 18, -9, .5), { x: 24, y: -15 });
   const old = { ...defaultFrame, x: 300 };
   const stamp = placement('sticker', { w: 20, h: 300 }, old);
-  assert.deepEqual(dragPosition('sticker', stamp, old, -4, 0, .5), { x: 158.4, y: 0 });
+  assert.deepEqual(dragPosition('sticker', stamp, old, -4, 0, .5), { edgePlacement: true, x: 158.4, y: 0 });
   const dimensions = { w: 20, h: 300 };
   const edge = movePosition('sticker', stamp, old, 16, 0);
   const edgeFrame = placement('sticker', dimensions, { ...old, ...edge });
   assert.deepEqual(movePosition('sticker', edgeFrame, edge, 16, 0), edge);
-  assert.deepEqual(movePosition('sticker', edgeFrame, edge, -4, 0), { x: 162.4, y: 0 });
+  assert.deepEqual(movePosition('sticker', edgeFrame, edge, -4, 0), { edgePlacement: true, x: 172.4, y: 0 });
 });

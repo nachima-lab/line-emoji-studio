@@ -168,3 +168,6 @@ dialog::backdrop { background: #172a26aa; }
 .lettering-choice { width: 100%; display: grid; justify-items: center; }
 .lettering-crop { display: block; position: relative; overflow: hidden; }
 .lettering-crop img { position: absolute; max-width: none; }
+
+.visible-image-bounds { position: absolute; pointer-events: none; border: 1px solid #007cae; outline: 1px solid #fff; }
+.image-motion:not([hidden]) ~ .visible-image-bounds { visibility: hidden; }

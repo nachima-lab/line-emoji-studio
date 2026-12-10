@@ -122,3 +122,20 @@ test('Phase 2公開コードが出力した画像と調整入りのZIPをその�
   assert.equal(work.designs[0].imageId, restored.images[0].id);
   assert.equal(work.designs[0].imageProduction.settings.crop.w, 96);
 });
+
+test('スタンプの余白0pxを実測値付きの注意として扱い、提出を止めない', () => {
+  const { work } = fixture();
+  const metrics = { width: 370, height: 320, dpi: 96, rgb: true, transparent: true, bytes: 12_000, margins: [15, 12, 0, 14] };
+  const records = work.designs.map(item => {
+    item.imageId = uuid();
+    item.imageReview = 'ok';
+    return { item, name: pngFilename(work, item.number), metrics: { ...metrics, hash: item.number } };
+  });
+  records.push({ key: 'tab', name: 'tab.png', metrics: { ...metrics, width: 96, height: 74 } },
+    { key: 'main', name: 'main.png', metrics: { ...metrics, width: 240, height: 240 } });
+  const checks = measureChecks(work, records, 100_000);
+  assert.ok(checks.every(check => check.pass));
+  const margin = checks.find(check => check.label === '余白');
+  assert.equal(margin.advisory, true);
+  assert.match(margin.reasons[0], /01\.png.*0px/);
+});
