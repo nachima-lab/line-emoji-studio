@@ -1,7 +1,7 @@
-import { drawTextParts } from './text-render.mjs';
+import { drawLetteredImage } from './text-render.mjs';
 import { constrainTextPosition, hitTextBox } from './text-geometry.mjs';
 
-export function textPreview(plane, canvas, { enabled, read, selection, select, move, showBox }) {
+export function textPreview(plane, canvas, { enabled, read, selection, select, move, showBox, effectivePart }) {
   const ctx = canvas.getContext('2d');
   let base;
   let gesture;
@@ -13,8 +13,8 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
   }
   function paint(parts, selected) {
     if (!base || !enabled()) return;
-    ctx.putImageData(base, 0, 0);
-    const boxes = drawTextParts(ctx, parts);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const boxes = drawLetteredImage(ctx, parts.map(effectivePart), () => ctx.drawImage(base, 0, 0));
     canvas.hidden = false;
     showBox(boxes.find(box => box.id === selected));
   }
@@ -30,7 +30,13 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
     restore();
     canvas.width = frame.width;
     canvas.height = frame.height;
-    base = bytes ? new ImageData(new Uint8ClampedArray(bytes), frame.width, frame.height) : undefined;
+    base = undefined;
+    if (bytes) {
+      base = document.createElement('canvas');
+      base.width = frame.width;
+      base.height = frame.height;
+      base.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes), frame.width, frame.height), 0, 0);
+    }
   }
   function point(event, frame) {
     const rect = plane.getBoundingClientRect();
@@ -49,10 +55,9 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
     const { frame, textBoxes, parts } = preview;
     const start = point(event, frame);
     const hit = textBoxes?.findLast(box => hitTextBox(box, start.x, start.y));
-    const box = hit ?? textBoxes?.find(box => box.id === selection());
+    const box = textBoxes?.find(box => box.id === selection()) ?? hit;
     if (!box) return;
-    if (hit && hit.id !== selection()) select(hit.id);
-    gesture = { box, frame, parts, start, id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+    gesture = { box, hit, frame, parts, start, id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
     plane.setPointerCapture(event.pointerId);
   });
   function dragged(event, active) {
@@ -62,6 +67,7 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
     if (gesture?.id !== event.pointerId || !enabled()) return;
     gesture.moved ||= dragged(event, gesture);
     if (!gesture.moved) return;
+    if (gesture.box.id !== selection()) select(gesture.box.id);
     const { box } = gesture;
     const delta = position(event, gesture);
     draft(gesture.parts.map(part => part.id === box.id ? { ...part, ...delta } : part), box.id);
@@ -72,10 +78,11 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
     gesture = undefined;
     cancelAnimationFrame(frameRequest);
     if (enabled() && (active.moved || dragged(event, active))) {
+      if (active.box.id !== selection()) select(active.box.id);
       const delta = position(event, active);
       paint(active.parts.map(part => part.id === active.box.id ? { ...part, ...delta } : part), active.box.id);
       if (move(delta)) return;
-    }
+    } else if (active.hit && enabled() && active.hit.id !== selection()) select(active.hit.id);
     restore();
   });
   function cancel(event) {

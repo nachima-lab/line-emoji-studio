@@ -1,10 +1,12 @@
-const stores = ['series', 'works', 'images', 'meta'];
+const stores = ['series', 'works', 'images', 'meta', 'fonts'];
 export const databaseName = 'line-emoji-studio';
 export function openDatabase(name = databaseName) {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 1);
+    const request = indexedDB.open(name, 2);
     request.onupgradeneeded = () => {
-      for (const store of stores) request.result.createObjectStore(store, { keyPath: 'id' });
+      for (const store of stores) {
+        if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store, { keyPath: 'id' });
+      }
     };
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('別のタブがデータベースを開いています。'));

@@ -45,7 +45,7 @@ export function imageProcessor() {
       }
       async function start() {
         if (data.settings?.textParts?.some(part => part.text)) {
-          data = { ...data, textFonts: await fetchTextFonts(data.settings.textParts) };
+          data = { ...data, textFonts: await fetchTextFonts(data.settings.textParts, data.customFonts) };
           if (active !== finish) return;
         }
         if (fallback) {

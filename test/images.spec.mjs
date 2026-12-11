@@ -37,6 +37,7 @@ const imageTest = base.extend({
 async function makeSet(page, completed = false, kind = 'スタンプ') {
   await page.goto('./');
   await main(page).getByRole('link', { name: kind + 'を作る' }).click();
+  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
   await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await openPanel(page, '作品セットを作る');
@@ -265,10 +266,14 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
   data.set.count = 40;
   data.emojis = Array.from({ length: 40 }, (_, i) => ({ ...data.emojis[i % 8], number: String(i + 1).padStart(3, '0') }));
-  await openPanel(page, 'ChatGPTの答えを取り込む');
-  await page.getByLabel('相談の答えを貼り付ける').fill(JSON.stringify(data));
-  await page.getByRole('button', { name: '設計JSONからシリーズと作品セットを作る' }).click();
+  delete data.series.name;
+  const answer = page.getByLabel('相談の答えを貼り付ける');
+  await expect(answer).toBeVisible();
+  await answer.fill(JSON.stringify(data));
+  await page.getByLabel('シリーズ名', { exact: true }).fill('相談で追加した名前');
+  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await expect(page.getByText('個別設計 40/40')).toBeVisible();
+  data.series.name = '相談で追加した名前';
   const workUrl = page.url();
   await production(page);
   await page.getByLabel('今回作る個数').selectOption('all');
@@ -821,7 +826,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await page.getByRole('tab', { name: '文字入れ' }).click();
   await page.getByRole('button', { name: /^2 ありがとう/ }).click();
   await expect(page.getByLabel('書く方向')).toHaveValue('vertical');
-  await expect(page.locator('select[name=textPreset] option')).toHaveText('定番');
+  await expect(page.getByRole('combobox', { name: '使うプリセット' }).locator('option')).toHaveText('定番');
   const image = page.getByAltText('提出用PNGのプレビュー');
   const measure = (async img => {
     await img.decode();
@@ -934,7 +939,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await add.click();
   await expect(input).toBeFocused();
   await expect(rows).toHaveCount(2);
-  await textGroup(page, 'プリセット');
+  await textGroup(page, '文字');
   await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
   await expect(rows).toHaveCount(2);
   await expect(input).toBeFocused();
@@ -961,8 +966,8 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(page.locator('.image-adjust-preview figcaption, .image-drag-hint')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: '太さ', exact: true })).toBeVisible();
 
-  await textGroup(page, 'プリセット');
-  const presets = page.locator('select[name=textPreset]');
+  await textGroup(page, '文字');
+  const presets = page.getByRole('combobox', { name: '使うプリセット' });
   await expect(presets.locator('option')).toHaveCount(10);
   await presets.selectOption({ label: '書式7' });
   await expect(page.getByRole('button', { name: '選んだ書式を適用する' })).toHaveCount(1);
@@ -973,8 +978,11 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await textGroup(page, '色とフチ');
   await page.getByLabel('文字色コード').fill('#FF00FF');
   await page.getByLabel('文字色コード').blur();
-  await page.getByRole('button', { name: 'フチ色に #FF00FF を使う' }).click();
-  await expect(page.getByLabel('フチ色コード')).toHaveValue('#FF00FF');
+  await expect(page.getByRole('button', { name: 'フチ色に #FF00FF を使う' })).toHaveCount(0);
+  await page.getByLabel('フチ色コード').fill('#112299');
+  await page.getByLabel('フチ色コード').blur();
+  await expect(page.getByRole('button', { name: 'フチ色に #112299 を使う' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '文字色に #112299 を使う' })).toHaveCount(0);
   await saved(page);
   const preview = page.getByAltText('提出用PNGのプレビュー');
   const box = page.locator('.text-part-box');
@@ -1034,7 +1042,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect.poll(getPosition).toBe(initialX);
   await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
 
-  await textGroup(page, 'プリセット');
+  await textGroup(page, '文字');
   await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
   await expect(input).toBeFocused();
   await expect(page.locator('.text-part-actions')).toHaveText('前面へ移動背面へ移動複製削除');
@@ -1071,4 +1079,137 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   const exportedBytes = await page.getByRole('link', { name: '01.png を端末に保存する' }).evaluate(async link =>
     Array.from(new Uint8Array(await (await fetch(link.href)).arrayBuffer())));
   expect(exportedBytes).toEqual(previewBytes);
+});
+
+base('composes lettering behind transparent artwork at submission and 4x sizes', async ({ page }) => {
+  await page.goto('./');
+  const result = await page.evaluate(async () => {
+    const { processImage } = await import('./js/image-render.mjs');
+    const { createTextPart } = await import('./js/text-model.mjs');
+    const source = document.createElement('canvas');
+    source.width = source.height = 180;
+    const ctx = source.getContext('2d');
+    ctx.fillStyle = '#0000FF';
+    ctx.fillRect(75, 45, 50, 65);
+    const blob = await new Promise(resolve => source.toBlob(resolve));
+    const part = { ...createTextPart(undefined, 'MMMMM'), color: '#FF0000', outline: { enabled: false, color: '#000000', width: 0 },
+      size: 30, x: 12, y: 60 };
+    const settings = { scale: 1, x: 0, y: 0, threshold: 242, transparent: false, keepLayout: true };
+    async function render(layer, scale) {
+      const { png } = await processImage({ blob, type: 'emoji', settings: { ...settings, textParts: [{ ...part, layer }] }, outputScale: scale });
+      const decoded = await createImageBitmap(png);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = decoded.width;
+      const context = canvas.getContext('2d');
+      context.drawImage(decoded, 0, 0);
+      const data = context.getImageData(0, 0, decoded.width, decoded.height).data;
+      let covered = 0, exposed = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] !== 255 || data[i+1] || data[i+2] || data[i+3] !== 255) continue;
+        const x = (i / 4) % decoded.width / scale;
+        const y = Math.floor(i / 4 / decoded.width) / scale;
+        if (x >= 75 && x < 125 && y >= 45 && y < 110) covered++;
+        else exposed++;
+      }
+      return { covered, exposed };
+    }
+    return Promise.all([render('front', 1), render('back', 1), render('back', 4)]);
+  });
+  expect(result[0].covered).toBeGreaterThan(0);
+  for (const entry of result.slice(1)) {
+    expect(entry.covered).toBe(0);
+    expect(entry.exposed).toBeGreaterThan(0);
+  }
+});
+
+imageTest('manages saved presets and installs, exports, restores and removes a series font', async ({ profile: { page } }) => {
+  imageTest.setTimeout(90000);
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles('test/fixtures/phase-4-sticker-8.zip');
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await expect(page.getByRole('heading', { name: 'Phase 4検証スタンプ', exact: true })).toBeVisible();
+  const workURL = page.url();
+  async function openEditor() {
+    await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();
+    await expect(page.getByText('8件の判定が完了しました。', { exact: true })).toBeVisible();
+    await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+    await page.getByRole('tab', { name: '文字入れ' }).click();
+  }
+  await openEditor();
+  await page.getByRole('button', { name: '文字パーツを追加する' }).click();
+  const text = page.getByLabel('パーツの文字（入力を確定すると保存）');
+  await text.fill('フォント追加');
+  await text.blur();
+  await openPanel(page, 'フォントファイルを追加・削除する');
+  const upload = page.getByLabel('フォントファイル', { exact: true });
+  await upload.setInputFiles('site/fonts/dela-400.woff2');
+  await page.getByLabel('フォントの表示名').fill('検証用追加書体');
+  await page.getByRole('button', { name: 'このフォントを追加する' }).click();
+  const font = page.getByRole('combobox', { name: 'フォント', exact: true });
+  await expect(font.locator('option').filter({ hasText: '検証用追加書体' })).toHaveCount(1);
+  await font.selectOption({ label: '検証用追加書体' });
+  await page.getByLabel('画像の背面に置く').check();
+  const preview = page.getByAltText('提出用PNGのプレビュー');
+  await expect(page.locator('.text-part-box')).toBeVisible();
+  await textGroup(page, 'プリセット');
+  await page.getByLabel('プリセット名', { exact: true }).fill('書式A');
+  await page.getByRole('button', { name: 'この書式をプリセットに保存する' }).click();
+  await textGroup(page, '色とフチ');
+  await page.getByLabel('文字色コード').fill('#68A020');
+  await page.getByLabel('文字色コード').blur();
+  await textGroup(page, 'プリセット');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '選択中のパーツの書式で上書きする' }).click();
+  await expect(page.getByText('プリセットを更新しました。')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '使うプリセット' }).locator('option')).toHaveText('書式A');
+  await page.getByLabel('変更後のプリセット名').fill('');
+  await page.getByRole('button', { name: '名前を変更する' }).click();
+  await expect(page.getByText('プリセット名を入力してください。')).toBeVisible();
+  await page.getByLabel('プリセット名', { exact: true }).fill('書式B');
+  await page.getByRole('button', { name: 'この書式をプリセットに保存する' }).click();
+  await page.getByLabel('変更後のプリセット名').fill('書式B');
+  await page.getByRole('button', { name: '名前を変更する' }).click();
+  await expect(page.getByText('同じ名前のプリセットがあります。', { exact: false })).toBeVisible();
+  await page.getByLabel('変更後のプリセット名').fill('更新した書式');
+  await page.getByRole('button', { name: '名前を変更する' }).click();
+  await expect(page.getByText('プリセット名を変更しました。')).toBeVisible();
+  await textGroup(page, '文字');
+  await page.getByRole('button', { name: '選んだ書式を適用する' }).click();
+  await expect(font).toHaveValue(/^custom-/);
+  await saved(page);
+  const editorURL = page.url();
+  const bytes = await preview.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+  await page.getByRole('link', { name: 'この画像を保存する', exact: true }).click();
+  await page.getByLabel('書き出しサイズ').selectOption('1');
+  await page.getByRole('button', { name: 'この画像を保存する', exact: true }).click();
+  const exported = await page.getByRole('link', { name: '01.png を端末に保存する' }).evaluate(async link =>
+    Array.from(new Uint8Array(await (await fetch(link.href)).arrayBuffer())));
+  expect(exported).toEqual(bytes);
+  await page.goto(workURL);
+  await openPanel(page, '控えの保存');
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'バックアップZIPを書き出す' }).click();
+  const archive = await readFile(await (await downloaded).path());
+  const zip = await JSZip.loadAsync(archive);
+  const manifest = JSON.parse(await zip.file('design.json').async('string'));
+  expect(manifest.series.textPresets[0]).toMatchObject({ name: '更新した書式', color: '#68A020' });
+  expect(await zip.file(manifest.series.customFonts[0].file).async('nodebuffer')).toEqual(await readFile('site/fonts/dela-400.woff2'));
+  await page.goto(editorURL);
+  await page.getByRole('tab', { name: '文字入れ' }).click();
+  await page.getByRole('button', { name: /^1 フォント追加/ }).click();
+  await openPanel(page, 'フォントファイルを追加・削除する');
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('Noto Sans JP');
+    await dialog.accept();
+  });
+  await page.getByRole('button', { name: '検証用追加書体 を削除する' }).click();
+  await expect(font.locator('option').filter({ hasText: '削除済みフォント' })).toHaveCount(1);
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'font.zip', buffer: archive, mimeType: 'application/zip' });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await openEditor();
+  await page.getByRole('button', { name: /^1 フォント追加/ }).click();
+  await expect(font.locator('option').filter({ hasText: '検証用追加書体' })).toHaveCount(1);
 });

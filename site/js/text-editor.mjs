@@ -1,15 +1,17 @@
+import { catalog, customFontId, effectiveFont } from './custom-fonts.mjs';
 import { el, heading, note, card, actions, button, labeled, select, errorBox, message } from './ui.mjs';
 import { fonts, fontCSS, fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { createTextPart, presetStyle, recentTextStyle, validColor, validateTextParts } from './text-model.mjs';
 import { uuid, requireValue } from './model.mjs';
 
-export function textEditor({ item, readParts, readPresets, readStyle, readColors, rememberColor, commit, draft, savePresets, onSelection, getBox, dimensions }) {
+export function textEditor({ item, readParts, readPresets, readStyle, readColors, rememberColor, readFonts, addFont, removeFont, fontInUse, redrawPreview, commit, draft, savePresets, onSelection, getBox, dimensions }) {
   const list = el('div');
   const fields = el('div');
   const panels = new Map([
     ['文字', fields], ['色とフチ', el('div')], ['大きさと位置', el('div')], ['プリセット', el('div')]
   ]);
   const presets = panels.get('プリセット');
+  const recall = el('div');
   for (const [name, panel] of panels) {
     panel.setAttribute('role', 'region');
     panel.setAttribute('aria-label', name + 'の操作');
@@ -32,6 +34,7 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
   let selectedPreset;
 
   let presetName = '';
+  let renameDraft;
   function finishText() {
     fields.querySelector('textarea')?.blur();
   }
@@ -73,8 +76,8 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
     focusText();
   }
   function recordPresetColors(preset) {
-    if (preset.outline.enabled) rememberColor(preset.outline.color);
-    rememberColor(preset.color);
+    if (preset.outline.enabled) rememberColor(preset.outline.color, 'outline');
+    rememberColor(preset.color, 'text');
   }
   function replacements(patch, id = selected) {
     return readParts().map(part => part.id === id ? { ...part, ...(typeof patch === 'function' ? patch(part) : patch) } : part);
@@ -112,9 +115,9 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
     field.addEventListener('change', event => accept(event.target.value));
     return field;
   }
-  function color(label, value, applyColor) {
+  function color(label, channel, value, applyColor) {
     const accept = color => {
-      rememberColor(color);
+      rememberColor(color, channel);
       if (!applyColor(color)) draw();
     };
     const palette = el('input', { type: 'color', value, onchange: () => accept(palette.value.toUpperCase()) });
@@ -124,59 +127,129 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
         input.value = value;
       } else accept(input.value.toUpperCase());
     } });
-    const swatches = readColors().map(color => button(label + 'に ' + color + ' を使う', () => accept(color)));
+    const swatches = readColors(channel).map(color => button(label + 'に ' + color + ' を使う', () => accept(color)));
     swatches.forEach((swatch, index) => {
-      const color = readColors()[index];
+      const color = readColors(channel)[index];
       swatch.setAttribute('aria-label', swatch.textContent);
       swatch.textContent = color;
       swatch.style.setProperty('--swatch', color);
     });
     return el('div', {}, el('div', { class: 'text-editor-pair' }, labeled(label + 'のパレット', palette), labeled(label + 'コード', input)),
-      swatches.length ? el('div', { class: 'text-swatches', role: 'group', 'aria-label': label + 'で最近使った色' }, ...swatches) : null);
+      swatches.length ? el('div', {}, note(label + 'で最近使った色'),
+        el('div', { class: 'text-swatches', role: 'group', 'aria-label': label + 'で最近使った色' }, ...swatches)) : null);
   }
   function center() {
     const box = getBox(selected);
     if (!box) { message(error, new Error('文字を入力してプレビューが更新されてから中央に移動してください。')); return; }
     edit({ x: (dimensions.width - box.width) / 2, y: (dimensions.height - box.height) / 2 }, false);
   }
+  function presetNameFor(value, existing, keepId) {
+    const name = value.trim();
+    requireValue(name, 'プリセット名を入力してください。');
+    requireValue(!existing.some(row => row.id !== keepId && row.name.trim().normalize('NFKC') === name.normalize('NFKC')),
+      '同じ名前のプリセットがあります。別の名前を入力してください。');
+    return name;
+  }
+  function persistPresets(rows, text) {
+    try {
+      savePresets(rows);
+      message(error);
+      status.textContent = text;
+      draw();
+    } catch (failure) { message(error, failure); }
+  }
   function drawPresets(part) {
-    const contents = [heading('シリーズの文字プリセット')];
+    const available = readPresets();
+    const selectedRow = available.find(row => row.id === selectedPreset) ?? available[0];
+    const contents = [];
+    const use = [];
+    function picker() {
+      const field = select('使うプリセット', 'textPreset', Object.fromEntries(available.map(row => [row.id, row.name])), selectedRow.id);
+      field.addEventListener('change', event => { selectedPreset = event.target.value; renameDraft = undefined; drawPresets(part); });
+      return field;
+    }
     if (part) {
       const name = el('input', { maxlength: 60, value: presetName });
       name.addEventListener('input', () => { presetName = name.value; });
       contents.push(labeled('プリセット名', name), button('この書式をプリセットに保存する', () => {
         try {
-          requireValue(name.value.trim(), 'プリセット名を入力してください。');
-          savePresets([...readPresets(), { id: uuid(), name: name.value.trim(), ...presetStyle(part) }]);
-          message(error);
+          const newName = presetNameFor(name.value, available);
           presetName = '';
-          status.textContent = 'シリーズのプリセットに保存しました。';
-          draw();
+          persistPresets([...available, { id: uuid(), name: newName, ...presetStyle(part) }], 'シリーズのプリセットに保存しました。');
         } catch (failure) { message(error, failure); }
       }));
     }
-    const available = readPresets();
-    if (available.length) {
-      const selectedRow = available.find(row => row.id === selectedPreset) ?? available[0];
-      const picker = select('使うプリセット', 'textPreset', Object.fromEntries(available.map(row => [row.id, row.name])), selectedRow.id);
-      picker.addEventListener('change', event => { selectedPreset = event.target.value; drawPresets(part); picker.querySelector('select').blur(); });
-      contents.push(picker, actions(
+    if (selectedRow) {
+      const rename = el('input', { maxlength: 60, value: renameDraft ?? selectedRow.name });
+      rename.addEventListener('input', () => { renameDraft = rename.value; });
+      contents.push(picker(), labeled('変更後のプリセット名', rename), actions(
+        part ? button('選択中のパーツの書式で上書きする', () => {
+          if (confirm('プリセット「' + selectedRow.name + '」を選択中のパーツの書式で上書きしますか？')) {
+            persistPresets(available.map(row => row.id === selectedRow.id ? { ...row, ...presetStyle(part) } : row), 'プリセットを更新しました。');
+          }
+        }) : null,
+        button('名前を変更する', () => {
+          try {
+            const name = presetNameFor(rename.value, available, selectedRow.id);
+            renameDraft = undefined;
+            persistPresets(available.map(row => row.id === selectedRow.id ? { ...row, name } : row), 'プリセット名を変更しました。');
+          } catch (failure) { message(error, failure); }
+        }),
+        button('選んだプリセットを削除する', () => {
+          if (confirm('プリセット「' + selectedRow.name + '」を削除しますか？')) {
+            renameDraft = undefined;
+            persistPresets(available.filter(row => row.id !== selectedRow.id), 'プリセットを削除しました。');
+          }
+        })));
+      use.push(picker(), actions(
         part ? button('選んだ書式を適用する', () => {
           finishText();
           recordPresetColors(selectedRow);
           if (!edit({ ...presetStyle(selectedRow), presetId: selectedRow.id })) draw();
         }) : null,
-        button('この書式で新しい文字を作る', () => add('', { ...readStyle(), ...presetStyle(selectedRow), presetId: selectedRow.id }, true)),
-        button('選んだプリセットを削除する', () => {
-          if (!confirm('プリセット「' + selectedRow.name + '」を削除しますか？')) return;
-          try {
-            savePresets(available.filter(row => row.id !== selectedRow.id));
-            status.textContent = 'プリセットを削除しました。';
-            drawPresets(part);
-          } catch (failure) { message(error, failure); }
-        })));
+        button('この書式で新しい文字を作る', () => add('', { ...readStyle(), ...presetStyle(selectedRow), presetId: selectedRow.id }, true))));
     }
     presets.replaceChildren(...contents);
+    recall.replaceChildren(...use);
+  }
+  const fontControls = el('details', {}, el('summary', {}, 'フォントファイルを追加・削除する'));
+  const fontFile = el('input', { type: 'file', accept: '.woff2,.woff,.ttf,.otf' });
+  const fontName = el('input', { maxlength: 60 });
+  const fontWarning = note('');
+  const fontList = el('div');
+  fontFile.addEventListener('change', () => {
+    const file = fontFile.files[0];
+    fontName.value = file?.name.replace(/\.[^.]+$/, '').slice(0, 60) ?? '';
+    fontWarning.textContent = file?.size > 2 * 1024 * 1024 ? '2MBを超えるフォントです。端末の保存容量とバックアップのサイズが増えます。' : '';
+  });
+  fontControls.append(note('追加するフォントの利用条件はご自身でご確認ください。'),
+    labeled('フォントファイル', fontFile), labeled('フォントの表示名', fontName), fontWarning,
+    button('このフォントを追加する', async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        await addFont(fontFile.files[0], fontName.value);
+        fontFile.value = fontName.value = fontWarning.textContent = '';
+        status.textContent = 'フォントを追加しました。';
+        message(error);
+        draw();
+      } catch (failure) { message(error, failure); }
+      finally { control.disabled = false; }
+    }), fontList);
+  function showFontList(custom) {
+    fontList.replaceChildren(...custom.map(font => actions(note(font.name), button(font.name + ' を削除する', async event => {
+      if (fontInUse(font) && !confirm('「' + font.name + '」は作品やプリセットで使用中です。削除すると Noto Sans JP で表示します。削除しますか？')) return;
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        await removeFont(font);
+        status.textContent = 'フォントを削除しました。使用中の文字は Noto Sans JP で表示します。';
+        message(error);
+        draw();
+        redrawPreview();
+      } catch (failure) { message(error, failure); }
+      finally { control.disabled = false; }
+    }))));
   }
   const partLabel = (part, index) => (index + 1) + ' ' + (part.text.trim().slice(0, 18) || '（空の文字パーツ）');
   function updatePartLabels() {
@@ -204,21 +277,27 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
     const part = parts.find(row => row.id === selected);
     drawList();
     drawPresets(part);
+    const custom = readFonts();
+    showFontList(custom);
     if (!part) {
       for (const [name, panel] of panels) {
         if (name !== 'プリセット') panel.replaceChildren(note('文字パーツを追加するか、一覧から選んでください。'));
       }
+      fields.append(recall, fontControls);
       return;
     }
     const text = el('textarea', { rows: 3 });
     text.value = part.text;
     text.maxLength = 500;
     text.addEventListener('change', () => edit({ text: text.value }, false, false));
-    const font = fonts.find(row => row.id === part.fontId) ?? fonts.find(row => row.id === 'noto');
+    const choices = [...fonts, ...catalog(custom)];
+    const missing = customFontId(part.fontId) && !choices.some(row => row.id === part.fontId);
+    if (missing) choices.push({ id: part.fontId, name: '削除済みフォント（Noto Sans JPで代替）', weights: [400] });
+    const font = choices.find(row => row.id === part.fontId);
     const sample = note('見本　あいう ありがとう ABC');
-    fetchTextFonts([{ ...part, text: sample.textContent }]).then(installTextFonts).then(missing => {
+    fetchTextFonts([{ ...part, text: sample.textContent }], custom).then(installTextFonts).then(missing => {
       if (sample.isConnected) {
-        sample.style.font = fontCSS(part, 24);
+        sample.style.font = fontCSS(effectiveFont(part, custom), 24);
         if (missing.length) sample.textContent += '（代替表示：' + [...new Set(missing)].join('、') + '）';
       }
     }).catch(() => { if (sample.isConnected) sample.textContent += '（代替表示）'; });
@@ -228,8 +307,10 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
       finishText();
       const next = [...readParts()];
       const index = next.findIndex(row => row.id === selected);
-      const target = index + delta;
-      if (target < 0 || target >= next.length) { status.textContent = 'これ以上、重なり順を変更できません。'; return; }
+      const layer = next[index].layer ?? 'front';
+      const candidates = next.map((row, i) => (row.layer ?? 'front') === layer ? i : -1).filter(i => i >= 0);
+      const target = candidates[candidates.indexOf(index) + delta];
+      if (target === undefined) { status.textContent = 'これ以上、重なり順を変更できません。'; return; }
       [next[index], next[target]] = [next[target], next[index]];
       apply(next);
     };
@@ -246,19 +327,21 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
         const copy = { ...latest, id: uuid(), x: Math.min(2000, latest.x + 4), y: Math.min(2000, latest.y + 4) };
         apply([...readParts(), copy], copy.id);
       }), button('削除', () => removePart(part.id)));
-    fields.replaceChildren(...(parts.length > 1 ? [actions(previous, next)] : []), labeled('パーツの文字（入力を確定すると保存）', text), layers,
-      pick('フォント', 'textFont', Object.fromEntries(fonts.map(row => [row.id, row.name])), font.id, value => {
-        const target = fonts.find(row => row.id === value);
+    const behind = el('input', { type: 'checkbox', onchange: () => edit({ layer: behind.checked ? 'back' : 'front' }, false) });
+    behind.checked = part.layer === 'back';
+    fields.replaceChildren(...(parts.length > 1 ? [actions(previous, next)] : []), labeled('パーツの文字（入力を確定すると保存）', text), recall, layers, labeled('画像の背面に置く', behind),
+      pick('フォント', 'textFont', Object.fromEntries(choices.map(row => [row.id, row.name])), font.id, value => {
+        const target = choices.find(row => row.id === value);
         edit({ fontId: value, weight: target.weights.includes(part.weight) ? part.weight : target.weights[0] });
-      }), sample,
+      }), sample, fontControls,
       ...(font.weights.length > 1 ? [pick('太さ', 'textWeight', Object.fromEntries(font.weights.map(weight => [weight, String(weight)])), part.weight, weight => edit({ weight: Number(weight) }))] : []),
       el('div', { class: 'text-editor-pair' },
         pick('書く方向', 'textDirection', { horizontal: '横書き', vertical: '縦書き' }, part.direction, direction => edit({ direction })),
         pick('文字の揃え', 'textAlign', part.direction === 'vertical' ? { left: '上', center: '中央', right: '下' }
           : { left: '左', center: '中央', right: '右' }, part.align, align => edit({ align }, false))));
-    panels.get('色とフチ').replaceChildren(color('文字色', part.color, value => edit({ color: value })),
+    panels.get('色とフチ').replaceChildren(color('文字色', 'text', part.color, value => edit({ color: value })),
       labeled('文字にフチを付ける', outlineOn),
-      ...(part.outline.enabled ? [color('フチ色', part.outline.color, value => edit(row => ({ outline: { ...row.outline, color: value } }))),
+      ...(part.outline.enabled ? [color('フチ色', 'outline', part.outline.color, value => edit(row => ({ outline: { ...row.outline, color: value } }))),
         slider('フチの太さ（px）', part.outline.width, 0, 10, .1, (width, row) => ({ outline: { ...row.outline, width } }), 'px')] : []));
     panels.get('大きさと位置').replaceChildren(slider('文字サイズ（px）', part.size, 8, 160, 1, size => ({ size }), 'px'),
       slider('文字間隔（px）', part.letterSpacing, -10, 40, .5, letterSpacing => ({ letterSpacing }), 'px'),

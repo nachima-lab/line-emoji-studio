@@ -1,3 +1,4 @@
+import { effectiveFont } from './custom-fonts.mjs';
 import { textPreview } from './text-preview.mjs';
 import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { textEditor } from './text-editor.mjs';
@@ -61,12 +62,13 @@ export function imageEditor(series, work, item, commands, runtime) {
     visibleBox.hidden = !event.target.checked || !preview;
   } });
   const targetEdge = stamp ? select('端寄せの基準', 'targetEdge', { guide: '余白ガイド（内側10px）', frame: '提出枠の端' }, 'guide') : null;
+  const motionBehind = el('img', { class: 'image-motion-behind', alt: '', 'aria-hidden': 'true', hidden: '' });
   const motionText = el('img', { class: 'image-motion-text', alt: '', 'aria-hidden': 'true', hidden: '' });
   const textBox = el('span', { class: 'text-part-box', 'aria-hidden': 'true', hidden: '' });
   let selectedTextPart;
   let tab = 'image';
   const liveCanvas = el('canvas', { class: 'text-live-preview', hidden: '', 'aria-hidden': 'true' });
-  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, motionText, liveCanvas, guide, visibleBox, textBox);
+  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionBehind, motionLayer, motionText, liveCanvas, guide, visibleBox, textBox);
   const surface = el('div', { class: 'image-preview' }, plane);
   const edgeStatus = el('p', { class: 'image-edge-warning', role: 'status', hidden: '' });
   const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
@@ -83,6 +85,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   let previewUrl;
   let motionUrl;
   let motionTextUrl;
+  let motionBehindUrl;
   let persistAssessment = false;
   const undoStack = [];
   const current = () => commands.getWork(work.id).designs.find(row => row.number === item.number);
@@ -126,6 +129,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     selection: () => selectedTextPart,
     select: id => lettering.selectPart(id),
     move: patch => lettering.edit(patch, false, null),
+    effectivePart: part => effectiveFont(part, commands.getFonts(series.id)),
     showBox: drawTextBox
   });
   function measuredFrame(settings) {
@@ -187,17 +191,18 @@ export function imageEditor(series, work, item, commands, runtime) {
       if (!source?.original) throw new Error('原画が見つかりません。画像制作から差し替えてください。');
       const settings = settingsFor(current());
       const textFonts = settings.textParts?.some(part => part.text)
-        ? fetchTextFonts(settings.textParts).then(installTextFonts) : Promise.resolve();
+        ? fetchTextFonts(settings.textParts, commands.getFonts(series.id)).then(installTextFonts) : Promise.resolve();
       const rendered = await runtime.run({ blob: source.original, type: work.type, settings, interactive: true },
         text => { if (token === sequence) progress.textContent = text; });
       const [, base] = await Promise.all([textFonts, rendered.textBase?.arrayBuffer()]);
       if (token !== sequence || !surface.isConnected) return;
       const newUrl = runtime.url(rendered.png);
       const newMotionUrl = runtime.url(rendered.motionImage);
+      const newBehindUrl = rendered.motionBehind ? runtime.url(rendered.motionBehind) : null;
       const newTextUrl = rendered.motionText ? runtime.url(rendered.motionText) : null;
       try {
         // Decode before replacing the transient drag layer to avoid a return jump.
-        await Promise.all([newUrl, newMotionUrl, newTextUrl].filter(Boolean).map(async url => {
+        await Promise.all([newUrl, newMotionUrl, newTextUrl, newBehindUrl].filter(Boolean).map(async url => {
           const loaded = new Image();
           loaded.src = url;
           await loaded.decode();
@@ -206,12 +211,14 @@ export function imageEditor(series, work, item, commands, runtime) {
         runtime.release(newUrl);
         runtime.release(newMotionUrl);
         if (newTextUrl) runtime.release(newTextUrl);
+        if (newBehindUrl) runtime.release(newBehindUrl);
         throw error;
       }
       if (token !== sequence || !surface.isConnected) {
         runtime.release(newUrl);
         runtime.release(newMotionUrl);
         if (newTextUrl) runtime.release(newTextUrl);
+        if (newBehindUrl) runtime.release(newBehindUrl);
         return;
       }
       if (previewUrl) runtime.release(previewUrl);
@@ -220,6 +227,11 @@ export function imageEditor(series, work, item, commands, runtime) {
       motionUrl = newMotionUrl;
       if (motionTextUrl) runtime.release(motionTextUrl);
       motionTextUrl = newTextUrl;
+      if (motionBehindUrl) runtime.release(motionBehindUrl);
+      motionBehindUrl = newBehindUrl;
+      motionBehind.hidden = !motionBehindUrl;
+      if (motionBehindUrl) motionBehind.src = motionBehindUrl;
+      else motionBehind.removeAttribute('src');
       motionText.hidden = !motionTextUrl;
       if (motionTextUrl) motionText.src = motionTextUrl;
       else motionText.removeAttribute('src');
@@ -414,8 +426,13 @@ export function imageEditor(series, work, item, commands, runtime) {
     item, readParts: () => settingsFor(current()).textParts ?? [],
     readPresets: () => commands.getSeries(series.id).textPresets ?? [],
     readStyle: () => commands.getWork(work.id).lastTextStyle,
-    readColors: () => commands.getSeries(series.id).recentTextColors ?? [],
-    rememberColor: color => commands.rememberTextColor(series.id, color),
+    readColors: channel => commands.getSeries(series.id)[channel === 'outline' ? 'recentOutlineColors' : 'recentTextColors'] ?? [],
+    rememberColor: (color, channel) => commands.rememberTextColor(series.id, color, channel),
+    readFonts: () => commands.getFonts(series.id),
+    addFont: (file, name) => commands.addFont(series.id, file, name),
+    removeFont: commands.removeFont,
+    fontInUse: font => commands.fontInUse(series.id, font.fontId),
+    redrawPreview: () => schedule(),
     draft: live.draft,
     commit: (textParts, style) => change({ textParts }, { textStyle: style }),
     savePresets: presets => commands.saveTextPresets(series.id, presets),

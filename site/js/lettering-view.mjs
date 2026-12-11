@@ -78,7 +78,7 @@ export function letteringView(work, commands, runtime, number) {
       const source = commands.getImage(item.imageId);
       if (!source?.original) throw new Error('登録した原画を開けません。');
       // Native image decoding avoids waiting on a background worker on iPhone.
-      const { png } = await processImage({ blob: source.original, type: work.type, settings: settingsFor(item), nativeDecode: true });
+      const { png } = await processImage({ blob: source.original, type: work.type, settings: settingsFor(item), nativeDecode: true, customFonts: commands.getFonts(work.seriesId) });
       if (!grid.isConnected) return;
       thumb.src = runtime.url(png);
       thumb.hidden = crop.hidden = false;

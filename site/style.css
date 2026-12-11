@@ -201,3 +201,13 @@ button, a, input, select, summary { touch-action: manipulation; }
 .text-part-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem; margin-block: .3rem; }
 .text-part-row > button:first-child { text-align: start; }
 .text-edit-status:empty { display: none; }
+
+.image-gesture-plane > .image-motion-behind { position: absolute; inset: 0; display: none; pointer-events: none; }
+.image-gesture-plane:has(.image-motion:not([hidden])) > .image-motion-behind:not([hidden]) { display: block; }
+
+.list-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.list-line > .button { flex: none; }
+.work-name { min-width: 0; }
+.kind-badge { display: inline-block; margin-inline-end: .4rem; padding: .1rem .4rem; border-radius: .4rem; font-size: .75rem; }
+.kind-badge.sticker { background: #e1efda; color: #264d29; }
+.kind-badge.emoji { background: #eee5fc; color: #573180; }

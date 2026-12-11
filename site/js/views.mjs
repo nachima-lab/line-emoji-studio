@@ -1,3 +1,4 @@
+import { parseSeriesPaste } from './design.mjs';
 import { letteringHint, letteringLabel } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt, newSeriesPrompt } from './consultation.mjs';
 import { seriesFields, kinds, specs, statuses, protagonists } from './model.mjs';
@@ -29,63 +30,99 @@ function submitForm(label, children, submit) {
   return form;
 }
 
-export function home() {
+export function home(rows = []) {
   return [
     el('section', { class: 'card hero' }, title('LINE絵文字・スタンプ制作室'),
       el('p', {}, 'シリーズは、画風や世界観が共通する作品セットの集まりです。作品セットはLINEで販売する1作品分のまとまりです。'),
       actions(link('絵文字を作る', routes.series('emoji'), primary), link('スタンプを作る', routes.series('sticker'), 'button'))),
-    card(heading('制作を続ける'), actions(link('申請予定を見る', routes.schedule), link('作品セット一覧を開く', routes.all), link('バックアップZIPを読み込む', routes.restore)))
+    card(heading('制作を続ける'), actions(link('申請予定を見る', routes.schedule), link('作品セット一覧を開く', routes.all), link('バックアップZIPを読み込む', routes.restore))),
+    rows.length ? workList(rows, '作品セットがありません。') : null
   ];
 }
 
 export function seriesList(type, rows, commands) {
   const search = el('input', { type: 'search', placeholder: 'シリーズ名を入力' });
   const list = el('div');
-  const creationKey = 'new-series:' + type;
-  let creationValues = {};
-  try { creationValues = JSON.parse(commands.getDraft(creationKey) || '{}'); } catch {}
-  const nameInput = formFields({ name: seriesFields.name }, creationValues);
-  const nameField = nameInput[0].querySelector('textarea');
-  nameField.addEventListener('input', () => {
-    creationValues = { ...creationValues, name: nameField.value };
-    commands.setDraft(creationKey, JSON.stringify(creationValues));
-  });
-  const paste = seriesPaste('series-paste:' + type, () => ({ ...creationValues, name: nameField.value }), values => {
-    creationValues = { ...creationValues, ...values };
-    nameField.value = creationValues.name ?? '';
-    commands.setDraft(creationKey, JSON.stringify(creationValues));
-  }, commands, text => commands.importNewSeries(type, text));
+  const paste = el('textarea', { rows: 5, autocapitalize: 'off', spellcheck: 'false' });
+  const pasteKey = 'series-paste:' + type;
+  const nameKey = 'new-series:' + type;
+  const name = el('input', { type: 'text' });
+  try { name.value = JSON.parse(commands.getDraft(nameKey) || '{}').name ?? ''; } catch {}
+  paste.value = commands.getDraft(pasteKey);
+  const nameLabel = labeled('シリーズ名', name);
+  const manual = el('details', {}, el('summary', {}, 'シリーズ名を手入力する'), nameLabel);
+  const newName = note('');
+  function updateName() {
+    let supplied;
+    try { supplied = parseSeriesPaste(paste.value).name?.trim(); } catch {}
+    manual.hidden = Boolean(supplied);
+    if (!supplied && paste.value.trim()) manual.open = true;
+    newName.textContent = supplied ? 'シリーズ名 — ' + supplied : '';
+  }
+  paste.addEventListener('input', () => { commands.setDraft(pasteKey, paste.value); updateName(); });
+  name.addEventListener('input', () => commands.setDraft(nameKey, JSON.stringify({ name: name.value })));
+  updateName();
   const consultation = el('details', { class: 'card' }, el('summary', {}, 'ChatGPTで相談して決める'),
     consultationBox('新しいシリーズの企画相談', newSeriesPrompt(type)));
-  const form = submitForm('シリーズを作成する', [nameInput[0], paste], async values => {
-    await commands.addSeries(type, { ...creationValues, ...values });
-    commands.setDraft(creationKey, '');
+  const form = submitForm('シリーズを作成する', [
+    heading('ChatGPTの答えを取り込む'), labeled('相談の答えを貼り付ける', paste), newName, manual
+  ], async () => {
+    const input = paste.value.trim();
+    if (input) {
+      const values = parseSeriesPaste(input);
+      const resolvedName = values.name?.trim() || name.value.trim();
+      if (!resolvedName) { manual.open = true; name.focus(); throw new Error('シリーズ名を入力してください。'); }
+      let data;
+      try { data = JSON.parse(input.replace(/^```(?:json|text)?\s*\n([\s\S]*?)\n```$/i, '$1')); } catch {}
+      if (data && (Object.hasOwn(data, 'set') || Object.hasOwn(data, 'emojis'))) {
+        await commands.importNewSeries(type, JSON.stringify({ ...data, series: { ...data.series, name: resolvedName } }));
+      } else await commands.addSeries(type, { ...values, name: resolvedName });
+    } else {
+      if (!name.value.trim()) { manual.open = true; name.focus(); }
+      await commands.addSeries(type, { name: name.value });
+    }
+    commands.setDraft(pasteKey, '');
+    commands.setDraft(nameKey, '');
   });
   form.id = 'new-series';
+  const sorted = [...rows].sort((a, b) => savedOrder(a, b, 'activity'));
+  let expanded = false;
   function filter() {
-    const result = rows.filter(row => normalize(row.settings.name).includes(normalize(search.value)));
-    list.replaceChildren(result.length ? el('ul', { class: 'stack' }, result.map(row =>
-      el('li', {}, link(row.settings.name, routes.detail(row)), link('削除の確認へ', routes.detail(row) + '?delete', 'danger'))))
+    const query = normalize(search.value);
+    const result = sorted.filter(row => normalize(row.settings.name).includes(query));
+    list.replaceChildren(result.length ? el('ul', { class: 'stack' }, visibleRows(result, expanded || Boolean(query)).map(row =>
+      el('li', { class: 'list-line' }, link(row.settings.name, routes.detail(row)), link('削除', routes.detail(row) + '?delete', 'button danger'))))
       : note('該当するシリーズがありません。検索語を変えるか、下のフォームから作成できます。'));
+    if (!query && !expanded && result.length > 5) list.append(button('すべて表示する', () => { expanded = true; filter(); }));
   }
   search.addEventListener('input', filter);
   filter();
   return [title(kinds[type] + 'シリーズ'), card(labeled('シリーズ名で検索', search), list), heading('新しいシリーズ'),
-    note('何を作るかから相談できます。相談文をコピーしてChatGPTに貼り、決まった答えを下の「ChatGPTの答えを取り込む」に貼ってください。'),
     consultation, form];
 }
 
-function workList(rows, emptyText) {
+const savedOrder = (left, right, key = 'updatedAt') => (right[key] ?? right.updatedAt ?? right.createdAt ?? '')
+  .localeCompare(left[key] ?? left.updatedAt ?? left.createdAt ?? '');
+const visibleRows = (rows, all) => all ? rows : rows.slice(0, 5);
+
+function workList(rows, emptyText, canDelete = false) {
   const search = el('input', { type: 'search', placeholder: '作品セット名を入力' });
   const statusFilter = select('制作ステータスで絞り込む', 'status', { '': 'すべて', ...statuses });
   const status = statusFilter.querySelector('select');
   const list = el('div');
+  let expanded = false;
+  const sorted = [...rows].sort((a, b) => savedOrder(a, b));
   function filter() {
-    const result = rows.filter(row => normalize(row.name).includes(normalize(search.value))
-      && (!status.value || row.status === status.value));
-    list.replaceChildren(result.length ? el('ul', { class: 'stack' }, result.map(row =>
-      el('li', {}, link(row.name, routes.work(row)), note(kinds[row.type] + '・' + statuses[row.status] + '・' + backupState(row)))))
+    const query = normalize(search.value);
+    const filtering = Boolean(query || status.value);
+    const result = sorted.filter(row => normalize(row.name).includes(query) && (!status.value || row.status === status.value));
+    list.replaceChildren(result.length ? el('ul', { class: 'stack' }, visibleRows(result, expanded || filtering).map(row =>
+      el('li', {}, el('div', { class: 'list-line' },
+        el('span', { class: 'work-name' }, el('span', { class: 'kind-badge ' + row.type }, kinds[row.type]), link(row.name, routes.work(row))),
+        canDelete ? link('削除', routes.work(row) + '?delete', 'button danger') : null),
+      note(statuses[row.status] + '・' + backupState(row)))))
       : note(rows.length ? '該当する作品セットがありません。検索語やステータスを変えてください。' : emptyText));
+    if (!filtering && !expanded && result.length > 5) list.append(button('すべて表示する', () => { expanded = true; filter(); }));
   }
   search.addEventListener('input', filter);
   status.addEventListener('change', filter);
@@ -160,7 +197,7 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
   return [pageTitle, note(kinds[series.type] + '・作品セット ' + rows.length + '件・設計済み ' + finished + '個'), deletion,
     heading('作品セット一覧'), note('作品セットはLINEの販売ページ1つ分のまとまりです。'),
     note(rows.length ? '作品セットを開いて制作を続けられます。' : 'ChatGPTで相談するか、作品セットを作って始めます。'),
-    workList(rows, '作品セットはまだありません。'),
+    workList(rows, '作品セットはまだありません。', true),
     consult('design', 'ChatGPTで相談する', paste),
     consult('reference', 'お手本画像を相談する', note('画像を作ったら、下の登録欄を開きます。')),
     el('details', {}, el('summary', {}, '作ったお手本画像を登録する'), referenceSettings('series', series, commands)),
@@ -191,7 +228,20 @@ function backupState(work) {
 
 
 
-export function workDetail(work, series, commands, guideOpen) {
+export function workDetail(work, series, commands, guideOpen, confirmDelete) {
+  if (confirmDelete) {
+    const error = errorBox();
+    return [title('作品セット削除の確認'), card(
+      el('p', {}, '「' + work.name + '」の個別設計、登録画像、提出準備の内容を端末から削除します。'),
+      note('シリーズ「' + series.settings.name + '」と他の作品セットは残ります。'),
+      actions(button('この作品セットを削除する', async event => {
+        const control = event.currentTarget;
+        control.disabled = true;
+        try { await commands.removeWork(work, series); }
+        catch (failure) { message(error, failure); }
+        finally { control.disabled = false; }
+      }, 'danger'), link('削除を取り消す', routes.work(work))), error)];
+  }
   const info = [
     ['制作種別', kinds[work.type]], ['設定個数', work.count + '個'],
     ['設計の進捗', work.designs.filter(item => item.complete).length + ' / ' + work.designs.length + ' 件完成'],
@@ -245,7 +295,8 @@ export function workDetail(work, series, commands, guideOpen) {
         } finally {
           target.disabled = false;
         }
-      }), result, actions(link('バックアップZIPを読み込む', routes.restore))),];
+      }), result, actions(link('バックアップZIPを読み込む', routes.restore))),
+    link('作品セットを削除する', routes.work(work) + '?delete', 'button danger')];
 }
 
 export function restore(commands) {

@@ -1,6 +1,7 @@
+import { effectiveFont } from './custom-fonts.mjs';
 import { boundsForTextBox } from './text-geometry.mjs';
-import { drawTextParts } from './text-render.mjs';
-import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
+import { drawLetteredImage, drawTextParts } from './text-render.mjs';
+import { fetchTextFonts, installTextFonts, missingCustomFont } from './text-fonts.mjs';
 import { alphaBounds, cropBoundarySides, suggestedWhiteThreshold, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
 import { encodePNG } from './image-png.mjs';
 
@@ -28,10 +29,14 @@ async function readImage(blob, nativeDecode = false) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode, textFonts }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode, textFonts, customFonts }, progress = () => {}) {
   progress('画像を読み込んでいます…');
   const activeText = settings.textParts?.some(part => part.text);
-  const fontWarnings = activeText ? await installTextFonts(textFonts ?? await fetchTextFonts(settings.textParts)) : [];
+  const fontWarnings = activeText ? await installTextFonts(textFonts ?? await fetchTextFonts(settings.textParts, customFonts)) : [];
+  if (activeText) {
+    if (missingCustomFont(settings.textParts, customFonts)) fontWarnings.push('削除済みの追加フォント（Noto Sans JPで代替）');
+    settings = { ...settings, textParts: settings.textParts.map(part => effectiveFont(part, customFonts)) };
+  }
   const image = await readImage(blob, nativeDecode);
   try {
     if (accessory && fromOutput) {
@@ -111,24 +116,30 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const output = canvas(frame.width * outputScale, frame.height * outputScale);
   const draw = output.getContext('2d', { willReadFrequently: true });
   draw.imageSmoothingQuality = 'high';
+  function drawArtwork(ctx) {
+    ctx.save();
+    if (frame.renderInset && !accessory) {
+      ctx.beginPath();
+      ctx.rect(frame.renderInset, frame.renderInset, frame.width - 2 * frame.renderInset, frame.height - 2 * frame.renderInset);
+      ctx.clip();
+    }
+    ctx.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
+    ctx.restore();
+  }
   draw.save();
   draw.scale(outputScale, outputScale);
-  if (frame.renderInset && !accessory) {
-    draw.beginPath();
-    draw.rect(frame.renderInset, frame.renderInset, frame.width - 2 * frame.renderInset, frame.height - 2 * frame.renderInset);
-    draw.clip();
-  }
-  draw.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
-  draw.restore();
-  let textBoxes = [];
   const activeText = settings.textParts?.some(part => part.text);
+  const textBoxes = activeText ? drawLetteredImage(draw, settings.textParts, () => drawArtwork(draw)) : [];
+  if (!activeText) drawArtwork(draw);
+  draw.restore();
   let textBase;
-  if (activeText) {
-    if (interactive) textBase = new Blob([draw.getImageData(0, 0, output.width, output.height).data]);
-    draw.save();
-    draw.scale(outputScale, outputScale);
-    textBoxes = drawTextParts(draw, settings.textParts);
-    draw.restore();
+  if (interactive && activeText) {
+    const base = canvas(frame.width, frame.height);
+    const context = base.getContext('2d', { willReadFrequently: true });
+    context.imageSmoothingQuality = 'high';
+    drawArtwork(context);
+    textBase = new Blob([context.getImageData(0, 0, base.width, base.height).data]);
+    base.width = base.height = 1;
   }
   const pixelsOut = draw.getImageData(0, 0, output.width, output.height);
   let scan = scanOutput(pixelsOut.data, output.width, output.height);
@@ -180,7 +191,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
   const hash = !blank && globalThis.crypto?.subtle
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixelsOut.data)), byte => byte.toString(16).padStart(2, '0')).join('') : null;
-  let motionImage, motionText;
+  let motionImage, motionText, motionBehind;
   if (interactive) {
     // Keep the uncut foreground available so a drag can bring clipped pixels back into view.
     const ratio = Math.min(1, 512 / Math.max(box.w, box.h));
@@ -189,15 +200,21 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     brush.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, motion.width, motion.height);
     motionImage = await encodePNG(brush.getImageData(0, 0, motion.width, motion.height).data, motion.width, motion.height);
     motion.width = motion.height = 1;
-    if (textBoxes.length) {
+    async function renderMotionText(parts) {
+      if (!parts.some(part => part.text)) return undefined;
       const layer = canvas(frame.width, frame.height);
       const text = layer.getContext('2d', { willReadFrequently: true });
-      drawTextParts(text, settings.textParts);
-      motionText = await encodePNG(text.getImageData(0, 0, frame.width, frame.height).data, frame.width, frame.height);
+      drawTextParts(text, parts);
+      const png = await encodePNG(text.getImageData(0, 0, frame.width, frame.height).data, frame.width, frame.height);
       layer.width = layer.height = 1;
+      return png;
+    }
+    if (textBoxes.length) {
+      motionText = await renderMotionText(settings.textParts.filter(part => part.layer !== 'back'));
+      motionBehind = await renderMotionText(settings.textParts.filter(part => part.layer === 'back'));
     }
   }
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, ...(textBoxes.length ? { textBoxes, fontWarnings, ...(textBase ? { textBase } : {}) } : {}), ...(motionImage ? { motionImage, motionText, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, ...(textBoxes.length ? { textBoxes, fontWarnings, ...(textBase ? { textBase } : {}) } : {}), ...(motionImage ? { motionImage, motionText, motionBehind, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }

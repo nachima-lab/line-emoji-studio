@@ -69,3 +69,9 @@ export function drawTextParts(ctx, parts) {
   }
   return boxes;
 }
+
+export function drawLetteredImage(ctx, parts, drawArtwork) {
+  const behind = drawTextParts(ctx, parts?.filter(part => part.layer === 'back'));
+  drawArtwork();
+  return [...behind, ...drawTextParts(ctx, parts?.filter(part => part.layer !== 'back'))];
+}

@@ -1,3 +1,4 @@
+import { customFontId, formats, fontPath, checkFontBytes } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
 import {
   schemaVersion, specs, statuses, protagonists, referenceModes, referenceRoles, designFields,
@@ -24,6 +25,12 @@ export function validateManifest(data) {
   validateSettings(series.settings);
   validateTextPresets(series.textPresets);
   validateRecentTextColors(series.recentTextColors);
+  validateRecentTextColors(series.recentOutlineColors);
+  if (series.customFonts !== undefined) {
+    requireValue(Array.isArray(series.customFonts) && series.customFonts.every(font => record(font) && customFontId(font.id)
+      && typeof font.name === 'string' && !!font.name.trim() && font.name.length <= 60 && Object.hasOwn(formats, font.format)
+      && font.file === fontPath(font)) && unique(series.customFonts.map(font => font.id)), 'バックアップの追加フォント情報が不正です。');
+  }
   validateRecentTextStyle(work.lastTextStyle);
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');
   requireValue(typeof work.name === 'string' && work.name.trim() && specs[work.type].counts.includes(work.count), '作品セット名または個数が不正です。');
@@ -76,7 +83,7 @@ export function validateManifest(data) {
   return data;
 }
 
-export async function exportBackup(JSZip, series, work, images) {
+export async function exportBackup(JSZip, series, work, images, fonts = []) {
   const zip = new JSZip();
   const imageIds = [...series.imageIds, ...work.imageIds];
   const data = { format: 'line-emoji-studio-backup', schemaVersion, series, work, images: [] };
@@ -89,6 +96,14 @@ export async function exportBackup(JSZip, series, work, images) {
     data.images.push({ ...metadata, originalFile, originalType: original.type, pngFile });
     zip.file(originalFile, await original.arrayBuffer());
     if (pngFile) zip.file(pngFile, await submissionPng.arrayBuffer());
+  }
+  if (fonts.length) {
+    data.series = { ...series, customFonts: [] };
+    for (const { fontId: id, name, format, blob } of fonts) {
+      const file = fontPath({ id, format });
+      data.series.customFonts.push({ id, name, format, file });
+      zip.file(file, await blob.arrayBuffer());
+    }
   }
   validateManifest(data);
   zip.file('design.json', JSON.stringify(data, null, 2));
@@ -118,24 +133,31 @@ export async function inspectBackup(JSZip, file) {
     const submissionPng = pngFile ? await readBlob(pngFile, 'image/png') : null;
     images.push({ ...image, original, submissionPng });
   }
+  const { customFonts = [], ...series } = data.series;
+  const fonts = [];
+  for (const { id, name, format, file } of customFonts) {
+    const blob = await readBlob(file, '', '追加フォント');
+    await checkFontBytes(blob, format);
+    fonts.push({ fontId: id, name, format, blob });
+  }
   for (const entry of Object.values(zip.files)) {
     requireValue(entry.dir || (allowed.has(entry.name) && entry.unsafeOriginalName === entry.name),
       'ZIP内に定義されていないファイルがあります。');
   }
-  return { series: data.series, work: data.work, images };
+  return { series, work: data.work, images, ...(fonts.length ? { fonts } : {}) };
 
-  async function readBlob(path, type) {
+  async function readBlob(path, type, label = '画像') {
     const file = zip.file(path);
-    requireValue(file, 'ZIP内の画像ファイルが不足しています。');
+    requireValue(file, 'ZIP内の' + label + 'ファイルが不足しています。');
     allowed.add(path);
     const bytes = await file.async('uint8array');
-    requireValue(bytes.length, 'ZIP内に空の画像があります。');
+    requireValue(bytes.length, 'ZIP内に空の' + label + 'があります。');
     return new Blob([bytes], { type });
   }
 }
 
 export function duplicateBackup(source) {
-  const { series, work, images } = structuredClone(source);
+  const { series, work, images, fonts = [] } = structuredClone(source);
   const idMap = new Map([series, work, ...work.designs, ...images].map(item => [item.id, uuid()]));
   const mapId = id => id === null ? null : idMap.get(id);
   for (const key of ['tab', 'main']) {
@@ -148,6 +170,7 @@ export function duplicateBackup(source) {
     works: [{ ...work, id: mapId(work.id), seriesId: mapId(series.id), imageIds: work.imageIds.map(mapId),
       createdAt: timestamp, updatedAt: timestamp, backupAt: null,
       designs: work.designs.map(design => ({ ...design, id: mapId(design.id), imageId: mapId(design.imageId) })) }],
+    ...(fonts.length ? { fonts: fonts.map(font => ({ ...font, id: mapId(series.id) + ':' + font.fontId, seriesId: mapId(series.id) })) } : {}),
     images: images.map(image => ({ ...image, id: mapId(image.id), seriesId: mapId(series.id), workId: mapId(image.workId) }))
   };
 }

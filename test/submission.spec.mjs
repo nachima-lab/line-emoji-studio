@@ -31,6 +31,7 @@ const test = base.extend({
 async function makeSet(page) {
   await page.goto('./');
   await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
   await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await openPanel(page, '作品セットを作る');

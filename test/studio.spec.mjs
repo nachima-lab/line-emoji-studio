@@ -17,6 +17,7 @@ const main = page => page.locator('main');
 async function addSeries(page, kind = '絵文字', name = '検証シリーズ') {
   await page.goto('./');
   await main(page).getByRole('link', { name: kind + 'を作る' }).click();
+  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
   await page.getByLabel('シリーズ名', { exact: true }).fill(name);
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible();
@@ -31,7 +32,7 @@ async function addWork(page, name = '検証作品') {
 }
 async function databaseMarker(page) {
   return page.evaluate(() => new Promise((resolve, reject) => {
-    const open = indexedDB.open('line-emoji-studio', 1);
+    const open = indexedDB.open('line-emoji-studio');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const get = open.result.transaction('meta').objectStore('meta').get('lastWrite');
@@ -346,11 +347,9 @@ const referenceTest = test.extend({
 referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像のZIP互換', async ({ page }) => {
   await page.goto('./');
   await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
-  await openPanel(page, 'ChatGPTの答えを取り込む');
+  await expect(page.getByLabel('相談の答えを貼り付ける')).toBeVisible();
   await page.getByLabel('相談の答えを貼り付ける').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
-  await page.getByRole('button', { name: '決めごとの変更を確認する' }).click();
-  await expect(main(page).getByText('変更後 — 初期設定')).toBeVisible();
-  await page.getByRole('button', { name: '相談で決めた内容を反映する' }).click();
+  await expect(main(page).getByText('シリーズ名 — 検証シリーズ')).toBeVisible();
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('初期設定');
@@ -431,4 +430,54 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'phase-0-v1.zip', mimeType: 'application/zip', buffer: bytes });
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
+});
+
+test('作品とシリーズを最近の順に絞って表示し、作品セットだけを削除する', async ({ page }) => {
+  await page.goto('./');
+  await page.evaluate(async () => {
+    const { createSeries, createWork, createImage } = await import('./js/model.mjs');
+    const { openDatabase, repository } = await import('./js/db.mjs');
+    const repo = repository(await openDatabase());
+    const time = index => new Date(2024, 0, 1, 12, index).toISOString();
+    const series = Array.from({ length: 6 }, (_, i) => ({ ...createSeries('sticker', { name: '連作' + i }), updatedAt: time(i + 12) }));
+    const works = Array.from({ length: 6 }, (_, i) => ({ ...createWork(series[0], { name: '作品' + i, count: 8 }), updatedAt: time(i + 20) }));
+    const image = createImage(series[0].id, { workId: works[5].id, original: new Blob(['image']) });
+    works[5].imageIds.push(image.id);
+    await repo.commit({ series, works, images: [image] });
+  });
+  await page.reload();
+  let links = main(page).getByRole('link', { name: /^作品[0-5]$/ });
+  await expect(links).toHaveText(['作品5','作品4','作品3','作品2','作品1']);
+  await page.getByLabel('制作ステータスで絞り込む').selectOption('production');
+  await expect(links).toHaveCount(6);
+  await page.getByLabel('制作ステータスで絞り込む').selectOption('');
+  await page.getByRole('button', { name: 'すべて表示する' }).click();
+  await expect(links).toHaveCount(6);
+  await expect(main(page).locator('.kind-badge.sticker')).toHaveCount(6);
+  await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
+  links = main(page).getByRole('link', { name: /^連作[0-5]$/ });
+  await expect(links).toHaveText(['連作0','連作5','連作4','連作3','連作2']);
+  await page.getByLabel('シリーズ名で検索').fill('連作');
+  await expect(links).toHaveCount(6);
+  await page.getByLabel('シリーズ名で検索').clear();
+  await page.getByRole('button', { name: 'すべて表示する' }).click();
+  await expect(links).toHaveCount(6);
+  await main(page).getByRole('link', { name: '連作0', exact: true }).click();
+  await page.getByLabel('作品セット名で検索').fill('作品');
+  await expect(main(page).getByRole('link', { name: /^作品[0-5]$/ })).toHaveCount(6);
+  const target = main(page).locator('li').filter({ has: page.getByRole('link', { name: '作品5', exact: true }) });
+  await target.getByRole('link', { name: '削除', exact: true }).click();
+  await expect(main(page).getByText(/作品5.*個別設計、登録画像、提出準備/)).toBeVisible();
+  await page.getByRole('link', { name: '削除を取り消す' }).click();
+  await page.getByRole('link', { name: '作品セットを削除する' }).click();
+  await page.getByRole('button', { name: 'この作品セットを削除する' }).click();
+  await expect(page.locator('#notice')).toContainText('作品セットを削除しました。');
+  await expect(main(page).getByRole('heading', { name: '連作0', exact: true })).toBeVisible();
+  await expect(main(page).getByRole('link', { name: /^作品[0-4]$/ })).toHaveCount(5);
+  await expect(main(page).getByRole('link', { name: '作品5', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(async () => {
+    const { openDatabase, repository } = await import('./js/db.mjs');
+    const data = await repository(await openDatabase()).load();
+    return data.images.length;
+  })).toBe(0);
 });

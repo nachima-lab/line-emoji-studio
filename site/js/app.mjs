@@ -1,3 +1,4 @@
+import { readCustomFont } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validColor, rememberTextColor } from './text-model.mjs';
 import { letteringView } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt } from './consultation.mjs';
@@ -67,7 +68,8 @@ async function start() {
   const processor = imageProcessor();
   const imageUrls = new Set();
   const runtime = {
-    run: processor.run, cancel: processor.cancel,
+    run: (request, progress) => processor.run({ ...request, customFonts: request.settings?.textParts?.length
+      ? commands.getFonts(readRoute().seriesId) : undefined }, progress), cancel: processor.cancel,
     url(blob) {
       const url = URL.createObjectURL(blob);
       imageUrls.add(url);
@@ -301,12 +303,43 @@ async function start() {
         await exclusive(async () => {
           const deletion = rows => rows.filter(row => row.seriesId === series.id).map(row => ({ id: row.id, deleted: true }));
           await commitNow({ series: [{ id: series.id, deleted: true }],
-            works: deletion([...tables.works.values()]), images: deletion([...tables.images.values()]) });
+            works: deletion([...tables.works.values()]), images: deletion([...tables.images.values()]), fonts: deletion([...tables.fonts.values()]) });
         });
         go(routes.series(series.type), 'シリーズと関連作品を削除しました。');
       } catch (error) {
         announce('シリーズを削除できませんでした。' + error.message);
       }
+    },
+    async removeWork(work, series) {
+      await exclusive(() => commitNow({ works: [{ id: work.id, deleted: true }],
+        images: [...tables.images.values()].filter(image => image.workId === work.id).map(image => ({ id: image.id, deleted: true })) }));
+      submissions.delete(work.id);
+      go(routes.detail(series), '作品セットを削除しました。');
+    },
+    getFonts: id => [...tables.fonts.values()].filter(font => font.seriesId === id),
+    fontInUse: (id, fontId) => tables.series.get(id).textPresets?.some(preset => preset.fontId === fontId)
+      || [...tables.works.values()].some(work => work.seriesId === id && (work.lastTextStyle?.fontId === fontId ||
+        work.designs.some(item => item.imageProduction?.settings?.textParts?.some(part => part.fontId === fontId)))),
+    async addFont(seriesId, file, name) {
+      const { id: fontId, ...font } = await readCustomFont(file, name);
+      await exclusive(() => commitNow({
+        series: [{ ...tables.series.get(seriesId), updatedAt: now() }],
+        fonts: [{ ...font, id: seriesId + ':' + fontId, fontId, seriesId }]
+      }));
+    },
+    async removeFont(font) {
+      await exclusive(async () => {
+        requireValue(await queue.drain(), '未保存の変更を先に保存してください。');
+        const works = [...tables.works.values()].filter(work => work.seriesId === font.seriesId).flatMap(work => {
+          const designs = work.designs.map(item => item.imageProduction?.settings?.textParts?.some(part => part.fontId === font.fontId)
+            ? { ...item, imageReview: 'pending', imageProduction: { ...item.imageProduction, result: null } } : item);
+          if (designs.every((item, index) => item === work.designs[index])) return [];
+          submissions.delete(work.id);
+          return [{ ...work, designs, finalCheck: null, updatedAt: now() }];
+        });
+        await commitNow({ fonts: [{ id: font.id, deleted: true }], works,
+          series: [{ ...tables.series.get(font.seriesId), updatedAt: now() }] });
+      });
     },
     getSeries: id => tables.series.get(id),
     getWork: id => tables.works.get(id),
@@ -413,12 +446,13 @@ async function start() {
       reviseDesigns(id, item => item.number === number && item.imageId ? reviseFrame(item, { textParts }) : item,
         style ? { lastTextStyle: style } : {});
     },
-    rememberTextColor(id, color) {
+    rememberTextColor(id, color, channel) {
       requireValue(validColor(color), '色は #RRGGBB 形式で入力してください。');
       const series = tables.series.get(id);
-      const recentTextColors = rememberTextColor(series.recentTextColors ?? [], color);
-      if (JSON.stringify(recentTextColors) !== JSON.stringify(series.recentTextColors)) {
-        stage('series', { ...series, recentTextColors, updatedAt: now() });
+      const key = channel === 'outline' ? 'recentOutlineColors' : 'recentTextColors';
+      const colors = rememberTextColor(series[key] ?? [], color);
+      if (JSON.stringify(colors) !== JSON.stringify(series[key])) {
+        stage('series', { ...series, [key]: colors, updatedAt: now() });
       }
     },
     saveTextPresets(id, textPresets) {
@@ -447,7 +481,7 @@ async function start() {
       const work = tables.works.get(id);
       const series = tables.series.get(work.seriesId);
       const { draftName, ...committedSeries } = series;
-      const archive = await exportBackup(globalThis.JSZip, committedSeries, await withTagDrafts(work), [...tables.images.values()]);
+      const archive = await exportBackup(globalThis.JSZip, committedSeries, await withTagDrafts(work), [...tables.images.values()], commands.getFonts(series.id));
       const url = URL.createObjectURL(archive);
       const anchor = views.el('a', { href: url, download: 'LINE制作室_バックアップ_提出不可_' + now().slice(0, 10) + '_' + id.slice(0, 8) + '.zip' });
       document.body.append(anchor);
@@ -508,17 +542,26 @@ async function start() {
           views.el('a', { href: routes.work(work) }, '作品セットに戻る')
         ];
         break;
-      case 'home': content = views.home(); break;
+      case 'home': content = views.home(works); break;
       case 'works': content = views.allWorks(works); break;
       case 'restore': content = views.restore(commands); break;
       case 'settings': content = views.settings(); break;
       case 'diagnostics': content = views.diagnostics(Object.fromEntries(Object.entries(tables).map(([key, table]) => [key, [...table.values()]])), commands); break;
-      case 'series': content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type), commands); break;
+      case 'series': {
+        const activity = new Map();
+        for (const row of works) {
+          const date = row.updatedAt ?? row.createdAt;
+          if (date > (activity.get(row.seriesId) ?? '')) activity.set(row.seriesId, date);
+        }
+        content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type).map(row =>
+          ({ ...row, activity: [row.updatedAt, activity.get(row.id)].filter(Boolean).sort().at(-1) })), commands);
+        break;
+      }
       case 'detail':
         if (series?.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete);
         break;
       case 'work':
-        if (validWork) content = views.workDetail(work, series, commands, location.hash.endsWith('?guide'));
+        if (validWork) content = views.workDetail(work, series, commands, location.hash.endsWith('?guide'), route.confirmDelete);
         break;
       case 'submission':
         if (validWork) content = submissionView(series, work, commands, runtime);

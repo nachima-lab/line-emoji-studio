@@ -89,3 +89,24 @@ test('rotated hit boxes and movement limits use submission coordinates', () => {
   assert.equal(hitTextBox(box, 70, 30), false);
   assert.deepEqual(constrainTextPosition({ ...box, x: -100, y: 399 }, { width: 180, height: 180 }), { x: -39, y: 169 });
 });
+
+test('version 1 backups retain optional lettering layers, separate histories and custom font bytes', async () => {
+  const fixture = new Blob([await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url))]);
+  const { series, work, images } = await inspectBackup(JSZip, fixture);
+  series.recentTextColors = ['#FF0000'];
+  series.recentOutlineColors = ['#0000FF'];
+  const fontId = 'custom-' + crypto.randomUUID();
+  const bytes = await readFile(new URL('../site/fonts/dela-400.woff2', import.meta.url));
+  const font = { fontId, name: '追加書体', format: 'woff2', blob: new Blob([bytes]) };
+  work.designs[0].imageProduction.settings.textParts = [{ ...createTextPart(), fontId, weight: 400, layer: 'back' }];
+  const preset = { id: crypto.randomUUID(), name: '変更後', ...presetStyle(work.designs[0].imageProduction.settings.textParts[0]) };
+  series.textPresets = [preset];
+  const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images, [font])));
+  assert.deepEqual(Buffer.from(await restored.fonts[0].blob.arrayBuffer()), bytes);
+  assert.equal(restored.fonts[0].seriesId, restored.series[0].id);
+  assert.equal(restored.fonts[0].fontId, fontId);
+  assert.deepEqual(restored.series[0].textPresets, [preset]);
+  assert.deepEqual(restored.series[0].recentTextColors, ['#FF0000']);
+  assert.deepEqual(restored.series[0].recentOutlineColors, ['#0000FF']);
+  assert.equal(restored.works[0].designs[0].imageProduction.settings.textParts[0].layer, 'back');
+});

@@ -1,3 +1,4 @@
+import { customFontId } from './custom-fonts.mjs';
 import { fonts } from './text-fonts.mjs';
 import { requireValue, uuid } from './model.mjs';
 
@@ -12,7 +13,7 @@ const record = value => !!value && typeof value === 'object' && !Array.isArray(v
 const between = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 
 function baseStyle(value) {
-  return record(value) && fonts.some(font => font.id === value.fontId && font.weights.includes(value.weight))
+  return record(value) && (fonts.some(font => font.id === value.fontId && font.weights.includes(value.weight)) || customFontId(value.fontId) && value.weight === 400)
     && validColor(value.color) && record(value.outline) && typeof value.outline.enabled === 'boolean'
     && validColor(value.outline.color) && between(value.outline.width, 0, 30);
 }
@@ -29,6 +30,7 @@ export function createTextPart(style = textStyle, text = '') {
 function validPart(part) {
   return validTextStyle(part) && validId(part.id) && typeof part.text === 'string' && part.text.length <= 500
     && between(part.x, -2000, 2000) && between(part.y, -2000, 2000) && between(part.rotation, -180, 180)
+    && (part.layer === undefined || ['front', 'back'].includes(part.layer))
     && ['left','center','right'].includes(part.align) && (part.presetId === undefined || validId(part.presetId));
 }
 function entries(value, validate, limit) {
