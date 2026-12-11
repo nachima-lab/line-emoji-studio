@@ -1,4 +1,4 @@
-import { validateTextParts, validateTextPresets, validateRecentTextStyle } from './text-model.mjs';
+import { validateTextParts, validateTextPresets, validateRecentTextStyle, validColor, rememberTextColor } from './text-model.mjs';
 import { letteringView } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt } from './consultation.mjs';
 import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
@@ -412,6 +412,14 @@ async function start() {
       validateRecentTextStyle(style);
       reviseDesigns(id, item => item.number === number && item.imageId ? reviseFrame(item, { textParts }) : item,
         style ? { lastTextStyle: style } : {});
+    },
+    rememberTextColor(id, color) {
+      requireValue(validColor(color), '色は #RRGGBB 形式で入力してください。');
+      const series = tables.series.get(id);
+      const recentTextColors = rememberTextColor(series.recentTextColors ?? [], color);
+      if (JSON.stringify(recentTextColors) !== JSON.stringify(series.recentTextColors)) {
+        stage('series', { ...series, recentTextColors, updatedAt: now() });
+      }
     },
     saveTextPresets(id, textPresets) {
       validateTextPresets(textPresets);

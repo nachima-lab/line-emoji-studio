@@ -28,7 +28,7 @@ export function createTextPart(style = textStyle, text = '') {
 }
 function validPart(part) {
   return validTextStyle(part) && validId(part.id) && typeof part.text === 'string' && part.text.length <= 500
-    && between(part.x, -2000, 2000) && between(part.y, -2000, 2000) && part.rotation === 0
+    && between(part.x, -2000, 2000) && between(part.y, -2000, 2000) && between(part.rotation, -180, 180)
     && ['left','center','right'].includes(part.align) && (part.presetId === undefined || validId(part.presetId));
 }
 function entries(value, validate, limit) {
@@ -44,4 +44,14 @@ export function validateTextPresets(value) {
 }
 export function validateRecentTextStyle(value) {
   requireValue(value === undefined || validTextStyle(value), '最後に使った文字スタイルに無効な値があります。');
+}
+
+export function validateRecentTextColors(value) {
+  requireValue(value === undefined || Array.isArray(value) && value.length <= 8 && value.every(validColor)
+    && new Set(value.map(color => color.toUpperCase())).size === value.length, '最近使った文字色に無効な値があります。');
+}
+
+export function rememberTextColor(colors, value) {
+  const color = value.toUpperCase();
+  return [color, ...colors.filter(previous => previous.toUpperCase() !== color)].slice(0, 8);
 }

@@ -1,3 +1,4 @@
+import { boundsForTextBox } from './text-geometry.mjs';
 import { drawTextParts } from './text-render.mjs';
 import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { alphaBounds, cropBoundarySides, suggestedWhiteThreshold, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
@@ -121,7 +122,9 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   draw.restore();
   let textBoxes = [];
   const activeText = settings.textParts?.some(part => part.text);
+  let textBase;
   if (activeText) {
+    if (interactive) textBase = new Blob([draw.getImageData(0, 0, output.width, output.height).data]);
     draw.save();
     draw.scale(outputScale, outputScale);
     textBoxes = drawTextParts(draw, settings.textParts);
@@ -152,7 +155,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const clipped = !frame.margin && (frame.x < -.01 || frame.y < -.01 || frame.x + frame.w > frame.width + .01 || frame.y + frame.h > frame.height + .01);
   const warnings = [
     ...(fontWarnings.length ? ['読み込めなかったフォント（代替表示）: ' + [...new Set(fontWarnings)].join('、')] : []),
-    ...(textBoxes.some(box => box.x < 0 || box.y < 0 || box.x + box.width > frame.width || box.y + box.height > frame.height)
+    ...(textBoxes.map(boundsForTextBox).some(box => box.left < 0 || box.top < 0 || box.right > frame.width || box.bottom > frame.height)
       ? ['文字の一部が提出枠からはみ出しています。位置やサイズを調整してください。'] : []),
     ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
     ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。位置ずれや切れを確認してください。'] : []),
@@ -196,5 +199,5 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   }
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, ...(textBoxes.length ? { textBoxes, fontWarnings } : {}), ...(motionImage ? { motionImage, motionText, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, ...(textBoxes.length ? { textBoxes, fontWarnings, ...(textBase ? { textBase } : {}) } : {}), ...(motionImage ? { motionImage, motionText, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }

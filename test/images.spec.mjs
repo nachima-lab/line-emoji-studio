@@ -801,6 +801,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await expect(page.getByText('8件の判定が完了しました。', { exact: true })).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   const editorUrl = page.url();
+  await page.getByRole('tab', { name: '文字入れ' }).click();
   await page.getByRole('button', { name: '文字パーツを追加する', exact: true }).click();
   const input = page.getByLabel('パーツの文字（入力を確定すると保存）');
   await input.fill('ありがとう\nABC');
@@ -808,7 +809,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await page.getByRole('combobox', { name: 'フォント', exact: true }).selectOption('dela');
   await page.getByLabel('文字色コード').fill('#FF00FF');
   await page.getByLabel('文字色コード').blur();
-  await page.getByRole('button', { name: 'パーツを複製する' }).click();
+  await page.getByRole('button', { name: '複製', exact: true }).click();
   await page.getByLabel('書く方向').selectOption('vertical');
   await page.getByRole('button', { name: '文字を右へ移動' }).click();
   await expect(page.locator('.text-part-box')).toBeVisible();
@@ -816,9 +817,10 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await page.getByRole('button', { name: 'この書式をプリセットに保存する' }).click();
   await saved(page);
   await page.goto(editorUrl);
+  await page.getByRole('tab', { name: '文字入れ' }).click();
   await page.getByRole('button', { name: /^2 ありがとう/ }).click();
   await expect(page.getByLabel('書く方向')).toHaveValue('vertical');
-  await expect(page.getByText('定番', { exact: true })).toBeVisible();
+  await expect(page.locator('select[name=textPreset] option')).toHaveText('定番');
   const image = page.getByAltText('提出用PNGのプレビュー');
   const measure = (async img => {
     await img.decode();
@@ -891,4 +893,140 @@ base('retries lettering on the main thread when Worker font registration is unav
   expect(actual.blank).toBe(false);
   expect(actual.margin).toBeLessThan(10);
   if (actual.canStartWorker) expect(actual.attempts).toBe(2);
+});
+
+imageTest('switches adjustment targets, previews slider and drag changes, and keeps recent lettering styles', async ({ profile: { page } }) => {
+  imageTest.setTimeout(45000);
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  const source = await JSZip.loadAsync(await readFile('test/fixtures/phase-4-sticker-8.zip'));
+  const manifest = JSON.parse(await source.file('design.json').async('string'));
+  manifest.series.textPresets = Array.from({ length: 10 }, (_, index) => ({ id: crypto.randomUUID(), name: '書式' + index,
+    fontId: 'dela', weight: 400, color: '#92BCDE', outline: { enabled: true, width: 1, color: '#173620' } }));
+  source.file('design.json', JSON.stringify(manifest));
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({
+    name: 'lettering.zip', mimeType: 'application/zip', buffer: await source.generateAsync({ type: 'nodebuffer' })
+  });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();
+  await expect(page.getByText('8件の判定が完了しました。', { exact: true })).toBeVisible();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  const textTab = page.getByRole('tab', { name: '文字入れ' });
+  const imageTab = page.getByRole('tab', { name: '画像調整' });
+  await textTab.click();
+  await expect(page.getByRole('button', { name: '右に移動', exact: true })).toBeHidden();
+  const add = page.getByRole('button', { name: '文字パーツを追加する' });
+  const input = page.getByLabel('パーツの文字（入力を確定すると保存）');
+  await add.click();
+  await expect(input).toBeFocused();
+  await add.click();
+  await expect(page.getByRole('button', { name: /空の文字パーツ/ })).toHaveCount(1);
+  await page.getByRole('button', { name: '削除', exact: true }).click();
+  await expect(input).toHaveCount(0);
+  await add.click();
+  await input.fill('ちょっとまって、ほんと！？');
+  await imageTab.click();
+  await textTab.click();
+  await expect(input).toHaveValue('ちょっとまって、ほんと！？');
+  await expect(page.getByRole('combobox', { name: '太さ', exact: true })).toBeVisible();
+
+  const presets = page.locator('select[name=textPreset]');
+  await expect(presets.locator('option')).toHaveCount(10);
+  await presets.selectOption({ label: '書式7' });
+  await expect(page.getByRole('button', { name: '選んだ書式を適用する' })).toHaveCount(1);
+  await page.getByRole('button', { name: '選んだ書式を適用する' }).click();
+  await expect(page.getByRole('combobox', { name: '太さ', exact: true })).toHaveCount(0);
+  await page.getByLabel('書く方向').selectOption('vertical');
+  await page.getByLabel('文字色コード').fill('#FF00FF');
+  await page.getByLabel('文字色コード').blur();
+  await page.getByRole('button', { name: 'フチ色に #FF00FF を使う' }).click();
+  await expect(page.getByLabel('フチ色コード')).toHaveValue('#FF00FF');
+  await saved(page);
+  const preview = page.getByAltText('提出用PNGのプレビュー');
+  const box = page.locator('.text-part-box');
+  const live = page.locator('.text-live-preview');
+  await expect(live).toBeHidden();
+  await expect(box).toBeVisible();
+  const oldSource = await preview.getAttribute('src');
+  const getPosition = () => box.evaluate(node => node.style.left);
+  const initialX = await getPosition();
+  const rotate = page.getByRole('slider', { name: '文字の回転（度）' });
+  for (const [label, min, max, step, value] of [
+    ['フチの太さ（px）','0','10','0.1','1.5'], ['文字サイズ（px）','8','160','1','28'],
+    ['文字間隔（px）','-10','40','0.5','1.5'], ['行間（倍率）','0.8','2.5','0.05','1.25']
+  ]) {
+    const slider = page.getByRole('slider', { name: label });
+    await expect(slider).toHaveAttribute('min', min);
+    await expect(slider).toHaveAttribute('max', max);
+    await expect(slider).toHaveAttribute('step', step);
+    await slider.evaluate((node, target) => {
+      node.value = target;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+    await expect(slider).toHaveValue(value);
+  }
+  await expect(preview).not.toHaveAttribute('src', oldSource);
+  await expect(live).toBeHidden();
+  const initialSource = await preview.getAttribute('src');
+  await rotate.evaluate(node => {
+    node.value = '30';
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(live).toBeVisible();
+  await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
+  await expect(preview).toHaveAttribute('src', initialSource);
+  await rotate.dispatchEvent('change');
+  await expect(preview).not.toHaveAttribute('src', initialSource);
+  await expect(live).toBeHidden();
+  await saved(page);
+  const plane = page.locator('.image-gesture-plane');
+  await plane.scrollIntoViewIfNeeded();
+  const frame = await plane.boundingBox();
+  await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + frame.width / 2 + 20, frame.y + frame.height / 2 + 5, { steps: 4 });
+  await expect(live).toBeVisible();
+  await expect(page.locator('.image-motion')).toBeHidden();
+  expect(await getPosition()).not.toBe(initialX);
+  await page.mouse.up();
+  await expect(live).toBeHidden();
+  await saved(page);
+  await page.getByRole('tabpanel', { name: '文字入れ' }).getByRole('button', { name: '元に戻す' }).click();
+  await expect.poll(getPosition).toBe(initialX);
+  await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
+
+  await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
+  await expect(input).toBeFocused();
+  await input.fill('テスト');
+  const beforeSecond = await preview.getAttribute('src');
+  await input.blur();
+  await expect(preview).not.toHaveAttribute('src', beforeSecond);
+  await page.getByRole('button', { name: '前のパーツ' }).click();
+  await expect(input).toHaveValue('ちょっとまって、ほんと！？');
+  await page.getByRole('button', { name: '次のパーツ' }).click();
+  await expect(input).toHaveValue('テスト');
+  await page.getByRole('button', { name: '文字を提出枠の中央へ移動' }).click();
+  await expect.poll(getPosition).not.toBe(initialX);
+  await plane.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: '前のパーツ' }).click();
+  await plane.scrollIntoViewIfNeeded();
+  const centeredFrame = await plane.boundingBox();
+  await page.mouse.click(centeredFrame.x + centeredFrame.width / 2, centeredFrame.y + centeredFrame.height / 2);
+  await expect(input).toHaveValue('テスト');
+  await presets.selectOption({ label: '書式7' });
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '選んだプリセットを削除する' }).click();
+  await expect(presets.locator('option')).toHaveCount(9);
+  await imageTab.click();
+  await expect(page.getByText(/原画換算 X 0px \/ Y 0px/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '右に移動', exact: true })).toHaveCSS('touch-action', 'manipulation');
+  await saved(page);
+  const previewBytes = await preview.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+  await page.getByRole('link', { name: 'この画像を保存する', exact: true }).click();
+  await page.getByLabel('書き出しサイズ').selectOption('1');
+  await page.getByRole('button', { name: 'この画像を保存する', exact: true }).click();
+  const exportedBytes = await page.getByRole('link', { name: '01.png を端末に保存する' }).evaluate(async link =>
+    Array.from(new Uint8Array(await (await fetch(link.href)).arrayBuffer())));
+  expect(exportedBytes).toEqual(previewBytes);
 });

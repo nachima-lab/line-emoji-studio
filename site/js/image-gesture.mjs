@@ -21,7 +21,7 @@ export function dragPosition(type, frame, settings, dx, dy, ratio) {
   return movePosition(type, frame, settings, dx / (ratio * frame.fit), dy / (ratio * frame.fit));
 }
 
-export function imageGesture(plane, image, layer, art, type, read, commit) {
+export function imageGesture(plane, image, layer, art, type, read, commit, enabled = () => true) {
   const pointers = new Map();
   let gesture;
   let animation;
@@ -68,7 +68,7 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
   }
 
   plane.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || pointers.size >= 2) return;
+    if (!enabled() || event.button !== 0 || pointers.size >= 2) return;
     if (!gesture) {
       const state = read();
       if (!state || !art.complete || !art.naturalWidth) return;
@@ -89,13 +89,14 @@ export function imageGesture(plane, image, layer, art, type, read, commit) {
     pointers.set(event.pointerId, position(event));
     if (!animation) animation = requestAnimationFrame(() => {
       animation = 0;
-      if (gesture) paint(calculate());
+      if (gesture && enabled()) paint(calculate());
     });
   });
 
   plane.addEventListener('pointerup', event => {
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, position(event));
+    if (!enabled()) { reset(); hide(); return; }
     const patch = calculate();
     paint(patch);
     reset();

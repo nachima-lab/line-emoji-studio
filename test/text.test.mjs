@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
-import { createTextPart, presetStyle, recentTextStyle } from '../site/js/text-model.mjs';
+import { hitTextBox, constrainTextPosition } from '../site/js/text-geometry.mjs';
+import { createTextPart, presetStyle, recentTextStyle, rememberTextColor } from '../site/js/text-model.mjs';
 import { layoutText } from '../site/js/text-render.mjs';
 import { fonts } from '../site/js/text-fonts.mjs';
 import { duplicateBackup, exportBackup, inspectBackup } from '../site/js/backup.mjs';
@@ -50,6 +51,41 @@ test('version 1 backups accept old data, round trip text data and reject invalid
   assert.deepEqual(restored.series[0].textPresets, series.textPresets);
   assert.deepEqual(restored.works[0].lastTextStyle, work.lastTextStyle);
   assert.deepEqual(restored.works[0].designs[0].imageProduction.settings.textParts, work.designs[0].imageProduction.settings.textParts);
+  assert.equal(restored.works[0].designs[0].imageProduction.settings.textParts[0].rotation, 0);
+  series.recentTextColors = Array.from({ length: 9 }, (_, index) => '#00000' + index).reduce(rememberTextColor, []);
+  assert.deepEqual(rememberTextColor(series.recentTextColors, '#000004'),
+    ['#000004', '#000008', '#000007', '#000006', '#000005', '#000003', '#000002', '#000001']);
+  work.designs[0].imageProduction.settings.textParts[0].rotation = -180;
+  const rotated = await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images));
+  assert.deepEqual(rotated.series.recentTextColors, series.recentTextColors);
+  assert.equal(rotated.work.designs[0].imageProduction.settings.textParts[0].rotation, -180);
+  work.designs[0].imageProduction.settings.textParts[0].rotation = -181;
+  await assert.rejects(exportBackup(JSZip, series, work, images), /文字パーツ/);
+  work.designs[0].imageProduction.settings.textParts[0].rotation = 0;
+  series.recentTextColors = ['#000000', '#000000'];
+  await assert.rejects(exportBackup(JSZip, series, work, images), /最近使った文字色/);
+  delete series.recentTextColors;
   work.designs[0].imageProduction.settings.textParts[0].outline = { ...part.outline, width: -1 };
   await assert.rejects(exportBackup(JSZip, series, work, images), /文字パーツ/);
+});
+
+test('vertical punctuation uses shorter advances and keeps fullwidth exclamation and question marks centered', () => {
+  const part = { ...createTextPart(undefined, 'ちょっとまって、ほんと！？\nあ。い'), direction: 'vertical', size: 20, letterSpacing: 0 };
+  const { glyphs } = layoutText(part, () => 10);
+  const plain = glyphs.find(glyph => glyph.char === 'ち');
+  const comma = glyphs.findIndex(glyph => glyph.char === '、');
+  const stop = glyphs.findIndex(glyph => glyph.char === '。');
+  for (const mark of glyphs.filter(glyph => ['！','？'].includes(glyph.char))) {
+    assert.equal(mark.x, plain.x);
+    assert.equal(mark.angle, 0);
+  }
+  assert.ok(glyphs[comma].x > plain.x);
+  for (const index of [comma, stop]) assert.ok(glyphs[index + 1].y - glyphs[index - 1].y < 40);
+});
+
+test('rotated hit boxes and movement limits use submission coordinates', () => {
+  const box = { x: 10, y: 20, width: 80, height: 20, rotation: 90 };
+  assert.equal(hitTextBox(box, 50, 10), true);
+  assert.equal(hitTextBox(box, 70, 30), false);
+  assert.deepEqual(constrainTextPosition({ ...box, x: -100, y: 399 }, { width: 180, height: 180 }), { x: -39, y: 169 });
 });

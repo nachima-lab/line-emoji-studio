@@ -1,4 +1,4 @@
-import { validateTextParts, validateTextPresets, validateRecentTextStyle } from './text-model.mjs';
+import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
 import {
   schemaVersion, specs, statuses, protagonists, referenceModes, referenceRoles, designFields,
   validateSettings, requireValue, uuid, now
@@ -23,6 +23,7 @@ export function validateManifest(data) {
   }
   validateSettings(series.settings);
   validateTextPresets(series.textPresets);
+  validateRecentTextColors(series.recentTextColors);
   validateRecentTextStyle(work.lastTextStyle);
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');
   requireValue(typeof work.name === 'string' && work.name.trim() && specs[work.type].counts.includes(work.count), '作品セット名または個数が不正です。');
