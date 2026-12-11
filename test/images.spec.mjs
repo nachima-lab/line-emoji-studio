@@ -210,6 +210,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({ name: 'backup.zip', buffer: backup, mimeType: 'application/zip' });
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await page.getByRole('link', { name: '画像確認・完成イメージを見る' }).click();
+  await expect(page.getByText('2件の判定が完了しました。', { exact: true })).toBeVisible();
   await expect(numberCard(page, '001').getByText('確認状態 — 要修正')).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   await openPanel(page, '詳しい数値を見る');
@@ -766,6 +767,7 @@ imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サ�
   await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(file('01.png', large));
   await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(page.getByText(/件の判定が完了しました。/)).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
   await expect(page.getByAltText('提出画像のプレビュー')).toHaveAttribute('src', /^blob:/);
@@ -832,6 +834,7 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
   await loose(page);
   await register(file('004.png', await makeImage('noise')));
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(page.getByText('4件の判定が完了しました。', { exact: true })).toBeVisible();
   await numberCard(page,'004').getByRole('link', {name:'この画像を調整'}).click();
   await openPanel(page, '白背景の透過設定');
   await expect(threshold).toHaveValue('210');
@@ -1208,6 +1211,8 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   const text = page.getByLabel('パーツの文字（入力を確定すると保存）');
   await text.fill('フォント追加');
   await text.blur();
+  await expect(page.getByRole('button', { name: /^1 フォント追加/ })).toBeVisible();
+  await saved(page);
   await openPanel(page, 'フォントファイルを追加・削除する');
   const upload = page.getByLabel('フォントファイル', { exact: true });
   await upload.setInputFiles('site/fonts/dela-400.woff2');
@@ -1270,7 +1275,10 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   expect(manifest.series.textPresets[0]).toMatchObject({ name: '更新した書式', color: '#68A020' });
   expect(await zip.file(manifest.series.customFonts[0].file).async('nodebuffer')).toEqual(await readFile('site/fonts/dela-400.woff2'));
   await page.goto(editorURL);
-  await page.getByRole('tab', { name: '文字入れ' }).click();
+  await page.reload();
+  const tab = page.getByRole('tab', { name: '文字入れ' });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: /^1 フォント追加/ }).click();
   await openPanel(page, 'フォントファイルを追加・削除する');
   page.once('dialog', async dialog => {
