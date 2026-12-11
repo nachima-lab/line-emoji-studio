@@ -4,7 +4,7 @@ import { fonts, fontCSS, fetchTextFonts, installTextFonts } from './text-fonts.m
 import { createTextPart, presetStyle, recentTextStyle, validColor, validateTextParts } from './text-model.mjs';
 import { uuid, requireValue } from './model.mjs';
 
-export function textEditor({ item, readParts, readPresets, readStyle, readColors, rememberColor, readFonts, addFont, removeFont, fontInUse, redrawPreview, commit, draft, savePresets, onSelection, getBox, dimensions }) {
+export function textEditor({ item, readParts, readPresets, readStyle, readColors, rememberColor, readFonts, addFont, removeFont, renameFont, fontInUse, redrawPreview, commit, draft, savePresets, onSelection, getBox, dimensions }) {
   const list = el('div');
   const fields = el('div');
   const panels = new Map([
@@ -237,29 +237,48 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
       finally { control.disabled = false; }
     }), fontList);
   function showFontList(custom) {
-    fontList.replaceChildren(...custom.map(font => actions(note(font.name), button(font.name + ' を削除する', async event => {
-      if (fontInUse(font) && !confirm('「' + font.name + '」は作品やプリセットで使用中です。削除すると Noto Sans JP で表示します。削除しますか？')) return;
-      const control = event.currentTarget;
-      control.disabled = true;
-      try {
-        await removeFont(font);
-        status.textContent = 'フォントを削除しました。使用中の文字は Noto Sans JP で表示します。';
-        message(error);
-        draw();
-        redrawPreview();
-      } catch (failure) { message(error, failure); }
-      finally { control.disabled = false; }
-    }))));
+    fontList.replaceChildren(...custom.map(font => {
+      const name = el('input', { maxlength: 60, value: font.name });
+      const rename = button('表示名を変更する', async event => {
+        const control = event.currentTarget;
+        control.disabled = true;
+        try {
+          await renameFont(font.id, name.value);
+          status.textContent = 'フォントの表示名を変更しました。';
+          message(error);
+          draw();
+        } catch (failure) { message(error, failure); }
+        finally { control.disabled = false; }
+      });
+      return el('section', {}, labeled(font.name + ' の新しい表示名', name),
+        actions(rename, button(font.name + ' を削除する', async event => {
+          if (fontInUse(font) && !confirm('「' + font.name + '」は作品やプリセットで使用中です。削除すると Noto Sans JP で表示します。削除しますか？')) return;
+          const control = event.currentTarget;
+          control.disabled = true;
+          try {
+            await removeFont(font);
+            status.textContent = 'フォントを削除しました。使用中の文字は Noto Sans JP で表示します。';
+            message(error);
+            draw();
+            redrawPreview();
+          } catch (failure) { message(error, failure); }
+          finally { control.disabled = false; }
+        })));
+    }));
   }
-  const partLabel = (part, index) => (index + 1) + ' ' + (part.text.trim().slice(0, 18) || '（空の文字パーツ）');
+  const partText = part => part.text.trim().replace(/\s+/g, ' ');
+  const partLabel = (part, index) => (index + 1) + ' ' + (partText(part) || '（空の文字パーツ）');
   function updatePartLabels() {
     readParts().forEach((part, index) => { list.children[index].firstChild.textContent = partLabel(part, index); });
   }
   function removePart(id) {
     finishText();
     const parts = readParts();
-    const target = parts.find(part => part.id === id);
-    if (!target || (target.text.trim() && !confirm('この文字パーツを削除しますか？'))) return;
+    const index = parts.findIndex(part => part.id === id);
+    if (index < 0) return;
+    const characters = Array.from(partText(parts[index]));
+    const snippet = characters.slice(0, 18).join('') + (characters.length > 18 ? '…' : '');
+    if (!confirm('文字パーツ ' + (index + 1) + '「' + (snippet || '空の文字パーツ') + '」を削除しますか？')) return;
     const remaining = parts.filter(part => part.id !== id);
     if (apply(remaining, id === selected ? remaining[0]?.id : selected)) status.textContent = '文字パーツを削除しました。';
   }
@@ -353,8 +372,8 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
   }
   const designText = item.textLines?.some(line => line.trim()) ? item.textLines.join('\n') : item.phrase;
   draw();
-  return { selectPart, edit, finishText, element: card(heading('文字入れ'),
+  return { selectPart, edit, finishText, groupButtons, element: card(heading('文字入れ'),
     actions(button('文字パーツを追加する', () => add()),
       !item.noText && designText?.trim() ? button('個別設計の文言から追加する', () => add(designText.slice(0, 500))) : null),
-    list, status, groupButtons, ...panels.values(), error), refresh: draw };
+    list, status, ...panels.values(), error), refresh: draw };
 }

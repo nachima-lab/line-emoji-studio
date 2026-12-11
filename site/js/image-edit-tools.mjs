@@ -90,7 +90,7 @@ export function eraserTool(source, getSettings, save) {
   let original, crop, previous, strokes, redo, active, zoom, busy, drawing;
   const ask = el('div', { hidden: '' });
   const dialog = panel('不要な映り込みを消す', note('「戻す」でなぞった場所だけ、作業開始前の画像に戻します。'),
-    labeled('移動に使う絵の範囲を表示する（不透明度128以上）', showLimit), viewport, result, box);
+    labeled('動かせる範囲の目安を表示する', showLimit), viewport, result, box);
   function paint() {
     if (!original) return;
     const layer = (previous.at(-1)?.layer ?? 0) + 1;

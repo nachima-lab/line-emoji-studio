@@ -18,6 +18,13 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
     canvas.hidden = false;
     showBox(boxes.find(box => box.id === selected));
   }
+  function showArtwork() {
+    restore();
+    if (!base) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(base, 0, 0);
+    canvas.hidden = false;
+  }
   function draft(parts, selected) {
     cancelAnimationFrame(frameRequest);
     if (parts) frameRequest = requestAnimationFrame(() => paint(parts, selected));
@@ -94,5 +101,5 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
   }
   plane.addEventListener('pointercancel', cancel);
   plane.addEventListener('lostpointercapture', cancel);
-  return { draft, load, restore };
+  return { draft, load, restore, showArtwork };
 }

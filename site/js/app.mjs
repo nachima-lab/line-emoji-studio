@@ -327,6 +327,17 @@ async function start() {
         fonts: [{ ...font, id: seriesId + ':' + fontId, fontId, seriesId }]
       }));
     },
+    async renameFont(id, value) {
+      const name = value.trim();
+      requireValue(name && name.length <= 60, 'フォントの表示名を1〜60文字で入力してください。');
+      await exclusive(async () => {
+        const font = tables.fonts.get(id);
+        requireValue(font, '変更するフォントが見つかりません。');
+        if (font.name === name) return;
+        const series = tables.series.get(font.seriesId);
+        await commitNow({ fonts: [{ ...font, name }], series: [{ ...series, updatedAt: now() }] });
+      });
+    },
     async removeFont(font) {
       await exclusive(async () => {
         requireValue(await queue.drain(), '未保存の変更を先に保存してください。');

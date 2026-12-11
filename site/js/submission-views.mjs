@@ -17,7 +17,7 @@ function saveFile(blob, filename) {
 
 function metricList(images) {
   return el('ul', { class: 'stack' }, images.map(({ name, metrics: m, error }) =>
-    el('li', {}, el('strong', {}, name), note(!m ? '実測不可 — ' + (error ?? '提出用PNGを生成できませんでした。') : m.width + '×' + m.height + 'px・' + bytesText(m.bytes)
+    el('li', {}, el('strong', {}, name), note(!m ? '実測不可 — ' + (error ?? '提出画像を生成できませんでした。') : m.width + '×' + m.height + 'px・' + bytesText(m.bytes)
       + '・' + (m.dpi == null ? '解像度の記録なし' : m.dpi.toFixed(2) + 'dpi') + '・' + (m.rgb ? 'RGB' : 'RGB以外')
       + '・余白（上／右／下／左）' + (m.margins ? m.margins.join('／') + 'px' : '測定不可')))));
 }
@@ -29,7 +29,7 @@ export function submissionView(series, work, commands, runtime) {
   const reportArea = el('div');
   const previews = el('div', { class: 'submission-thumbnails' });
   const previewHint = note('');
-  const previewPanel = el('details', {}, el('summary', {}, '番号×提出PNGの対応一覧を開く'), previewHint, previews);
+  const previewPanel = el('details', {}, el('summary', {}, '番号×提出画像の対応一覧を開く'), previewHint, previews);
   const detailTitle = heading('');
   detailTitle.id = 'submission-preview-title';
   const detailImage = el('img');
@@ -124,13 +124,13 @@ export function submissionView(series, work, commands, runtime) {
     const observed = current();
     const rows = candidate?.report.key === submissionKey(observed)
       ? candidate.records.filter(row => row.png && row.metrics) : [];
-    previewHint.textContent = rows.length ? '画像をタップすると、提出用PNGを大きく確認できます。'
-      : '最終チェックを実行すると、生成できた提出用PNGを確認できます。';
+    previewHint.textContent = rows.length ? '画像をタップすると、提出画像を大きく確認できます。'
+      : '最終チェックを実行すると、生成できた提出画像を確認できます。';
     for (const row of rows) {
       if (previewPanel.open) {
         const url = runtime.url(row.png);
         previewUrls.add(url);
-        const img = el('img', { src: url, loading: 'lazy', class: 'image-checker', alt: row.name + ' の提出PNG' });
+        const img = el('img', { src: url, loading: 'lazy', class: 'image-checker', alt: row.name + ' の提出画像' });
         const tile = button('', () => {
           detailTitle.textContent = row.name;
           detailImage.src = url;

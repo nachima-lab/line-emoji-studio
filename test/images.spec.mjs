@@ -67,7 +67,7 @@ async function loose(page) {
 const numberCard = (page, number) => main(page).locator('.review-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
 
 async function reviewFrame(page, width, height) {
-  const image = page.getByAltText('001 の提出用PNG', { exact: true });
+  const image = page.getByAltText('001 の提出画像', { exact: true });
   await expect.poll(() => image.evaluate(node => {
     const { width: shownWidth, height: shownHeight } = node.getBoundingClientRect();
     return node.naturalWidth === Number(node.getAttribute('width')) &&
@@ -157,21 +157,26 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await first.getByText('画像の確認履歴').click();
   await expect(first.getByText('OK → 未確認・差し替えで未確認に戻した', { exact: false })).toBeVisible();
   await first.getByRole('link', { name: 'この画像を調整' }).click();
+  await expect(page.getByText(/倍率 1\.00倍/)).toBeHidden();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('倍率 1.00倍', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: '右に移動' }).click();
   await page.getByRole('button', { name: '倍率を上げる' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('提出枠 180×180px', { exact: false })).toBeVisible();
   await page.getByLabel('プレビュー背景').selectOption('black');
   await expect(main(page).locator('.image-gesture-plane')).toHaveClass(/image-black/);
   await page.getByLabel('表示サイズ').selectOption('small');
-  await expect(main(page).getByAltText('提出用PNGのプレビュー')).toHaveClass('image-small');
+  await expect(main(page).getByAltText('提出画像のプレビュー')).toHaveClass('image-small');
   await main(page).getByText('白背景の透過設定').click();
   await page.getByLabel('白を消すしきい値（128〜255）').fill('250');
   await page.getByLabel('白を消すしきい値（128〜255）').blur();
-  await expect(main(page).getByText('提出用PNGのプレビューを更新しました。')).toBeVisible();
+  await expect(main(page).getByText('提出画像のプレビューを更新しました。')).toBeVisible();
   await saved(page);
   await page.reload();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
 
   await page.getByRole('link', { name: '設定', exact: true }).click();
@@ -182,7 +187,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await first.getByRole('button', { name: '目視確認へ切り替える' }).click();
   await first.getByRole('button', { name: '目視で確認した画像をOKにする' }).click();
   await expect(first.getByText('確認状態 — OK')).toBeVisible();
-  await first.getByRole('button', { name: 'この番号の判定を再試行する' }).click();
+  await first.getByRole('button', { name: 'この画像のチェックをやり直す' }).click();
   await expect(main(page).getByText('1件の判定が完了しました。', { exact: true })).toBeVisible();
   await main(page).getByRole('button', { name: '番号を選ぶモードを開く' }).click();
   await first.getByLabel('001 を選ぶ').check();
@@ -207,6 +212,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await page.getByRole('link', { name: '画像確認・完成イメージを見る' }).click();
   await expect(numberCard(page, '001').getByText('確認状態 — 要修正')).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('倍率 1.05倍', { exact: false })).toBeVisible();
 });
 
@@ -226,7 +232,7 @@ imageTest('約17MBの2400px画像を選択・登録し、番号別の判定と�
   await expect(main(page).getByText('1件の判定が完了しました。')).toBeVisible({ timeout: 25000 });
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   await expect(main(page).getByText('提出枠 370×320px', { exact: false })).toBeVisible({ timeout: 25000 });
-  const alpha = await page.getByAltText('提出用PNGのプレビュー').evaluate(async image => {
+  const alpha = await page.getByAltText('提出画像のプレビュー').evaluate(async image => {
     await image.decode();
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth;
@@ -292,12 +298,13 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   const first = numberCard(page, '001');
   await first.getByRole('button', { name: 'OKにする', exact: true }).click();
   await first.getByRole('link', { name: 'この画像を調整' }).click();
-  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
+  await expect(page.getByAltText('提出画像のプレビュー')).toHaveAttribute('src', /^blob:/);
   await page.getByRole('button', { name: '元のシートから切り出し直す' }).click();
   const recrop = page.getByRole('dialog', { name: '元のシートから切り出し直す' });
   await expect(recrop.getByText(/範囲 96×96px/)).toBeVisible();
   await recrop.getByRole('button', { name: '枠を広げる' }).click();
   await recrop.getByRole('button', { name: 'この範囲で登録' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画切り出し 0, 0 \/ 112×112px/)).toBeVisible();
   await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
   await page.getByRole('button', { name: '不要な映り込みを消す' }).click();
@@ -319,7 +326,7 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   await tool.getByRole('button', { name: '消しゴムを閉じる' }).click();
   await tool.getByRole('button', { name: '保存して閉じる' }).click();
   await expect(tool).toBeHidden();
-  await expect(page.getByText('提出用PNGのプレビューを更新しました。')).toBeVisible();
+  await expect(page.getByText('提出画像のプレビューを更新しました。')).toBeVisible();
   await page.getByLabel('移動の刻み').selectOption('16');
   await page.getByRole('button', { name: '右に移動' }).click();
   await page.getByRole('button', { name: '次へ（002）' }).click();
@@ -340,6 +347,7 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   await expect(page.locator('.review-grid > .card')).toHaveCount(1);
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await page.getByRole('link', { name: '続きから再開（002）' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/倍率 1\.10倍/)).toBeVisible();
   await page.getByLabel('要修正メモ（任意）').fill('旧構図を修正');
   await page.getByRole('button', { name: 'この画像を要修正にする' }).click();
@@ -417,9 +425,9 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
   await first.getByRole('link', { name: 'この画像を調整' }).click();
 
   const reset = page.getByRole('button', { name: '最初の位置に戻す' });
-  const adjustUndo = page.locator('section').filter({ has: page.getByRole('heading', { name: '提出PNGの位置と大きさ' }) }).getByRole('button', { name: '元に戻す', exact: true });
+  const adjustUndo = page.locator('section').filter({ has: page.getByRole('heading', { name: '提出画像の位置と大きさ' }) }).getByRole('button', { name: '一つ戻る', exact: true });
   const plane = page.locator('.image-gesture-plane');
-  const image = page.getByAltText('提出用PNGのプレビュー');
+  const image = page.getByAltText('提出画像のプレビュー');
   const preview = page.locator('.image-adjust-preview');
   const motion = page.locator('.image-motion');
   await expect(reset).toBeDisabled();
@@ -464,12 +472,15 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
   await page.mouse.up();
   await expect(motion).toBeHidden();
   await expect(image).not.toHaveAttribute('src', pngBefore);
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画換算 X 10\.83px \/ Y 0px/)).toBeVisible();
   await saved(page);
   expect(await page.evaluate(() => window.adjustWrites)).toBe(1);
   await up.click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画換算 X 10\.83px \/ Y -4px/)).toBeVisible();
   await adjustUndo.click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画換算 X 10\.83px \/ Y 0px/)).toBeVisible();
   if (browserName === 'chromium') {
     await saved(page);
@@ -484,17 +495,21 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
     await expect.poll(() => motion.locator('img').evaluate(node => node.style.transform)).toContain('scale(1.5)');
     expect(await page.evaluate(() => window.adjustWrites)).toBe(writes);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await openPanel(page, '詳しい数値を見る');
     await expect(page.getByText(/倍率 1\.50倍/)).toBeVisible();
     await expect(motion).toBeHidden();
     await saved(page);
     expect(await page.evaluate(() => window.adjustWrites)).toBe(writes + 1);
     await adjustUndo.click();
+    await openPanel(page, '詳しい数値を見る');
     await expect(page.getByText(/倍率 1\.00倍/)).toBeVisible();
     await cdp.detach();
   }
   await page.getByRole('button', { name: '倍率を上げる' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/倍率 1\.05倍/)).toBeVisible();
   await reset.click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/倍率 1\.00倍.*原画換算 X 0px \/ Y 0px/)).toBeVisible();
   await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
   await expect(reset).toBeDisabled();
@@ -505,11 +520,36 @@ imageTest('調整中の固定プレビュー、ドラッグの保存、位置リ
   await shrink.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await visibleTogether(shrink);
   await shrink.click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画切り出し 4, 4 \/ 88×88px/)).toBeVisible();
-  await crop.getByRole('button', { name: '元に戻す', exact: true }).click();
+  const grow = page.getByRole('button', { name: '倍率を上げる' });
+  for (let index = 0; index < 3; index++) await grow.click();
+  await openPanel(page, '詳しい数値を見る');
+  await expect(page.getByText(/倍率 1\.15倍/)).toBeVisible();
+  for (let index = 0; index < 3; index++) await adjustUndo.click();
+  await openPanel(page, '詳しい数値を見る');
+  await expect(page.getByText(/倍率 1\.00倍.*原画切り出し 4, 4/)).toBeVisible();
+  const redo = page.getByRole('button', { name: '一つ進む' });
+  await redo.click();
+  await openPanel(page, '詳しい数値を見る');
+  await expect(page.getByText(/倍率 1\.05倍.*原画切り出し 4, 4/)).toBeVisible();
+  await reset.click();
+  await openPanel(page, '詳しい数値を見る');
+  await expect(page.getByText(/原画切り出し 4, 4 \/ 88×88px/)).toBeVisible();
+  await expect(redo).toBeDisabled();
+  const confirmation = page.waitForEvent('dialog');
+  const resetAll = page.getByRole('button', { name: '元の状態に戻す', exact: true }).click();
+  const dialog = await confirmation;
+  expect(dialog.message()).toMatch(/位置・倍率・切り出し枠・消しゴム/);
+  await dialog.dismiss();
+  await resetAll;
+  await expect(page.getByText(/原画切り出し 4, 4/)).toBeVisible();
+  await crop.getByRole('button', { name: '切り出し枠を取込時に戻す' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画切り出し 0, 0 \/ 96×96px/)).toBeVisible();
   await saved(page);
   await page.reload();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/倍率 1\.00倍.*原画換算 X 0px \/ Y 0px/)).toBeVisible();
 });
 
@@ -564,34 +604,35 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
 
   await openPanel(page, '白背景の透過設定');
   await page.getByLabel('白背景を透過する').uncheck();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/サイズ .*×225\.75px.*原画切り出し 0, 0 \/ 160×120px/)).toBeVisible();
   await page.getByLabel('移動の刻み').selectOption('16');
   const left = page.getByRole('button', { name: '左に移動', exact: true });
   const metrics = page.getByText(/原画換算 X .*160×120px/);
-  const edge = preview.getByText(/絵が10pxの余白ガイドに触れています/);
-  await page.locator('.image-adjust-workspace').getByLabel(/移動に使う絵の範囲を表示する/).check();
+  const edge = preview.getByText(/絵が10pxの余白ガイド/);
+  await page.locator('.image-adjust-workspace').getByLabel(/動かせる範囲の目安を表示する/).check();
   const visible = plane.locator('.visible-image-bounds');
   const initial = await metrics.innerText();
   for (const side of ['下','上','左','右']) {
     await page.getByRole('button', { name: side + '端に寄せる', exact: true }).click();
-    await expect(edge).toBeVisible();
+    await expect(edge).toBeHidden();
     const target = { 下: 'bottom', 上: 'top', 左: 'left', 右: 'right' }[side];
     await expect.poll(async () => {
       const box = await visible.evaluate(node => node.getBoundingClientRect().toJSON());
       const line = await guide.evaluate(node => node.getBoundingClientRect().toJSON());
       return Math.abs(box[target] - line[target]);
     }).toBeLessThan(1.1);
-    await page.locator('section').filter({ has: page.getByRole('heading', { name: '提出PNGの位置と大きさ' }) })
-      .getByRole('button', { name: '元に戻す', exact: true }).click();
+    await page.locator('section').filter({ has: page.getByRole('heading', { name: '提出画像の位置と大きさ' }) })
+      .getByRole('button', { name: '一つ戻る', exact: true }).click();
     await expect(metrics).toHaveText(initial);
   }
   await page.getByLabel('端寄せの基準').selectOption('frame');
   await page.getByRole('button', { name: '左端に寄せる', exact: true }).click();
   const pastGuide = preview.getByText(/絵が10pxの余白ガイドを超えています/);
   await expect(pastGuide).toBeVisible();
-  await expect(preview.getByText(/提出PNGの端に絵が触れています/)).toBeVisible();
+  await expect(preview.getByText(/提出画像の端に絵が触れています/)).toBeVisible();
   expect(await guide.evaluate(node => Array.from(node.attributes, entry => entry.value))).toEqual(initialGuide);
-  const firstVisibleX = await page.getByAltText('提出用PNGのプレビュー').evaluate(image => {
+  const firstVisibleX = await page.getByAltText('提出画像のプレビュー').evaluate(image => {
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
@@ -613,6 +654,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await page.getByRole('button', { name: '最初の位置に戻す' }).click();
 
   await size.selectOption('real');
+  await openPanel(page, '詳しい数値を見る');
   await expect(metrics).toContainText('原画換算 X 0px / Y 0px');
   await right.evaluate(node => node.scrollIntoView({ block: 'center' }));
   const bounds = await plane.boundingBox();
@@ -634,6 +676,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await expect(page.getByText(/隣の絵が少し入ったとき/)).toBeVisible();
   await expect(page.getByText(/シートから大きく切り直すとき/)).toBeVisible();
   await page.getByRole('button', { name: '下端を上げる', exact: true }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画切り出し 0, 0 \/ 160×116px/)).toBeVisible();
   await page.getByRole('button', { name: 'この画像をOKにする', exact: true }).click();
   await expect(page.getByText('確認状態 — OK', { exact: true })).toBeVisible();
@@ -681,8 +724,8 @@ imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サ�
   expect([large.readUInt32BE(16), large.readUInt32BE(20)]).toEqual([1480,1280]);
   await page.getByRole('link', { name: '元の画面へ戻る' }).click();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
-  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
-  const preview = await page.getByAltText('提出用PNGのプレビュー').evaluate(async img =>
+  await expect(page.getByAltText('提出画像のプレビュー')).toHaveAttribute('src', /^blob:/);
+  const preview = await page.getByAltText('提出画像のプレビュー').evaluate(async img =>
     Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
   await page.getByRole('link', { name: 'この画像を保存する' }).click();
   await page.getByLabel('書き出しサイズ').selectOption('1');
@@ -723,8 +766,8 @@ imageTest('文字入れ用に5枚だけ4倍で保存し、単体PNGの提出サ�
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   await expect(page.getByText('確認状態 — 未確認')).toBeVisible();
-  await expect(page.getByAltText('提出用PNGのプレビュー')).toHaveAttribute('src', /^blob:/);
-  const returned = await page.getByAltText('提出用PNGのプレビュー').evaluate(async img =>
+  await expect(page.getByAltText('提出画像のプレビュー')).toHaveAttribute('src', /^blob:/);
+  const returned = await page.getByAltText('提出画像のプレビュー').evaluate(async img =>
     Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
   expect((await bounds(returned)).rect.every((value, index) => Math.abs(value - expected.rect[index]) <= 1)).toBe(true);
 });
@@ -765,6 +808,7 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
   await threshold.blur();
   await expect(page.locator('.image-adjust-workspace').getByText(warning)).toHaveCount(0);
   await page.getByRole('button', {name:'右に移動',exact:true}).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画換算 X 4px/)).toBeVisible();
   const pixels = async image => image.evaluate(async img => {
     await img.decode();
@@ -776,7 +820,7 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
     const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rgba)));
   });
-  const adjusted = await pixels(page.getByAltText('提出用PNGのプレビュー'));
+  const adjusted = await pixels(page.getByAltText('提出画像のプレビュー'));
   await page.goto(workUrl);
   await page.getByRole('link', {name:'文字入れ用の画像を保存する',exact:true}).click();
   await expect(page.getByText('3/3枚のサムネイルを表示しました。', {exact:true})).toBeVisible();
@@ -827,7 +871,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await page.getByRole('button', { name: /^2 ありがとう/ }).click();
   await expect(page.getByLabel('書く方向')).toHaveValue('vertical');
   await expect(page.getByRole('combobox', { name: '使うプリセット' }).locator('option')).toHaveText('定番');
-  const image = page.getByAltText('提出用PNGのプレビュー');
+  const image = page.getByAltText('提出画像のプレビュー');
   const measure = (async img => {
     await img.decode();
     const canvas = document.createElement('canvas');
@@ -921,6 +965,11 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   const textTab = page.getByRole('tab', { name: '文字入れ' });
   const imageTab = page.getByRole('tab', { name: '画像調整' });
   await textTab.click();
+  const dock = page.locator('.image-adjust-dock');
+  const groups = dock.getByRole('group', { name: '文字入れの操作グループ' });
+  await expect(groups.getByRole('button')).toHaveCount(4);
+  await expect(dock).toHaveCSS('position', 'sticky');
+  await expect(groups).toHaveCSS('flex-wrap', 'nowrap');
   await expect(page.getByRole('button', { name: '右に移動', exact: true })).toBeHidden();
   const add = page.getByRole('button', { name: '文字パーツを追加する' });
   const input = page.getByLabel('パーツの文字（入力を確定すると保存）');
@@ -932,9 +981,14 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await add.click();
   await expect(rows).toHaveCount(3);
   await row(2).click();
+  expect(eraseDialogs).toEqual(['文字パーツ 2「空の文字パーツ」を削除しますか？']);
+  await expect(rows).toHaveCount(3);
+  page.off('dialog', rejectUnexpected);
+  page.once('dialog', dialog => dialog.accept());
+  await row(2).click();
+  page.on('dialog', rejectUnexpected);
   await expect(rows).toHaveCount(2);
   await expect(rows.first().getByRole('button', { name: /^1 （空の文字パーツ）/ })).toHaveAttribute('aria-pressed', 'true');
-  expect(eraseDialogs).toEqual([]);
   await expect(page.getByText('文字パーツを削除しました。')).toBeVisible();
   await add.click();
   await expect(input).toBeFocused();
@@ -945,12 +999,13 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(input).toBeFocused();
   await expect(page.getByRole('combobox', { name: 'フォント', exact: true })).toHaveValue('dela');
   await row(2).click();
-  expect(eraseDialogs).toEqual(['この文字パーツを削除しますか？']);
+  expect(eraseDialogs.at(-1)).toBe('文字パーツ 2「残す」を削除しますか？');
   await expect(rows).toHaveCount(2);
   page.off('dialog', rejectUnexpected);
   page.once('dialog', dialog => dialog.accept());
   await row(2).click();
   await expect(rows).toHaveCount(1);
+  page.once('dialog', dialog => dialog.accept());
   await row(1).click();
   await expect(input).toHaveCount(0);
   await add.click();
@@ -984,7 +1039,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(page.getByRole('button', { name: 'フチ色に #112299 を使う' })).toBeVisible();
   await expect(page.getByRole('button', { name: '文字色に #112299 を使う' })).toHaveCount(0);
   await saved(page);
-  const preview = page.getByAltText('提出用PNGのプレビュー');
+  const preview = page.getByAltText('提出画像のプレビュー');
   const box = page.locator('.text-part-box');
   const live = page.locator('.text-live-preview');
   await expect(live).toBeHidden();
@@ -1038,7 +1093,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await page.mouse.up();
   await expect(live).toBeHidden();
   await saved(page);
-  await page.getByRole('tabpanel', { name: '文字入れ' }).getByRole('button', { name: '元に戻す' }).click();
+  await page.getByRole('tabpanel', { name: '文字入れ' }).getByRole('button', { name: '一つ戻る' }).click();
   await expect.poll(getPosition).toBe(initialX);
   await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
 
@@ -1069,6 +1124,16 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await page.getByRole('button', { name: '選んだプリセットを削除する' }).click();
   await expect(presets.locator('option')).toHaveCount(9);
   await imageTab.click();
+  const composedSource = await preview.getAttribute('src');
+  await page.getByLabel('文字を隠す').check();
+  await expect(live).toBeVisible();
+  await expect(preview).toHaveAttribute('src', composedSource);
+  await textTab.click();
+  await expect(live).toBeHidden();
+  await imageTab.click();
+  await page.getByLabel('文字を隠す').uncheck();
+  await expect(live).toBeHidden();
+  await openPanel(page, '詳しい数値を見る');
   await expect(page.getByText(/原画換算 X 0px \/ Y 0px/)).toBeVisible();
   await expect(page.getByRole('button', { name: '右に移動', exact: true })).toHaveCSS('touch-action', 'manipulation');
   await saved(page);
@@ -1149,8 +1214,15 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   const font = page.getByRole('combobox', { name: 'フォント', exact: true });
   await expect(font.locator('option').filter({ hasText: '検証用追加書体' })).toHaveCount(1);
   await font.selectOption({ label: '検証用追加書体' });
+  const rename = page.getByLabel('検証用追加書体 の新しい表示名');
+  await rename.fill('');
+  await page.getByRole('button', { name: '表示名を変更する' }).click();
+  await expect(page.getByText('フォントの表示名を1〜60文字で入力してください。')).toBeVisible();
+  await rename.fill('変更した書体名');
+  await page.getByRole('button', { name: '表示名を変更する' }).click();
+  await expect(font.locator('option').filter({ hasText: '変更した書体名' })).toHaveCount(1);
   await page.getByLabel('画像の背面に置く').check();
-  const preview = page.getByAltText('提出用PNGのプレビュー');
+  const preview = page.getByAltText('提出画像のプレビュー');
   await expect(page.locator('.text-part-box')).toBeVisible();
   await textGroup(page, 'プリセット');
   await page.getByLabel('プリセット名', { exact: true }).fill('書式A');
@@ -1203,7 +1275,7 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
     expect(dialog.message()).toContain('Noto Sans JP');
     await dialog.accept();
   });
-  await page.getByRole('button', { name: '検証用追加書体 を削除する' }).click();
+  await page.getByRole('button', { name: '変更した書体名 を削除する' }).click();
   await expect(font.locator('option').filter({ hasText: '削除済みフォント' })).toHaveCount(1);
   await page.goto('./');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
@@ -1211,5 +1283,5 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await openEditor();
   await page.getByRole('button', { name: /^1 フォント追加/ }).click();
-  await expect(font.locator('option').filter({ hasText: '検証用追加書体' })).toHaveCount(1);
+  await expect(font.locator('option').filter({ hasText: '変更した書体名' })).toHaveCount(1);
 });

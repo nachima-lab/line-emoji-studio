@@ -129,7 +129,7 @@ export function reviewImage(item, to, result, manual = false, memo) {
   requireValue(item.imageId, '画像が登録されていません。');
   if (to === 'ok') {
     requireValue(!result?.blank, '全面透明または空白の画像はOKにできません。調整するか差し替えてください。');
-    requireValue(result && !result.error || manual, '判定を再試行するか、画像を目視で確認してください。');
+    requireValue(result && !result.error || manual, '画像のチェックをやり直すか、画像を目視で確認してください。');
   }
   result ??= item.imageProduction?.result;
   if (item.imageReview === to && item.imageProduction?.result === result && memo === undefined) return item;

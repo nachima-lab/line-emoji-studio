@@ -65,7 +65,7 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await check(page).click();
   await expect(page.getByText('直すところ — 枚数', { exact: true })).toBeVisible();
   await expect(page.getByText(/未選択。tab\.png を生成できないため実測できません/)).toBeVisible();
-  await expect(page.getByText(/提出用PNG生成 0\/10枚。.*ZIPを生成できず、容量は実測できません/)).toBeVisible();
+  await expect(page.getByText(/提出画像の作成 0\/10枚。.*ZIPを生成できず、容量は実測できません/)).toBeVisible();
   const checkCard = page.locator('section').filter({ has: check(page) });
   expect(await checkCard.innerText()).not.toMatch(/null/);
   await expect(page.getByText('2桁のまま、このままで大丈夫です。')).toBeVisible();
@@ -92,7 +92,7 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await submitRoute(page).click();
   await check(page).click();
-  await expect(page.getByText(/提出用PNG生成 8\/10枚。.*ZIPを生成できず/)).toBeVisible();
+  await expect(page.getByText(/提出画像の作成 8\/10枚。.*ZIPを生成できず/)).toBeVisible();
   const sizeCheck = page.locator('details').filter({ has: page.getByText('直すところ — 書き出しサイズ', { exact: true }) }).last();
   await sizeCheck.getByText('この項目の画像別実測値と測定状況').click();
   await expect(sizeCheck.getByText(/370×320px.*96\.01dpi・RGB/).first()).toBeVisible();
@@ -141,9 +141,9 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
     expect(png.readUInt32BE(png.indexOf('pHYs') + 4)).toBe(3780);
   }
   expect(await checkCard.innerText()).not.toMatch(/null/);
-  await expect(page.getByAltText('01.png の提出PNG')).toHaveCount(0);
-  await page.getByText('番号×提出PNGの対応一覧を開く').click();
-  await page.getByRole('button', { name: /01\.png の提出PNG/ }).click();
+  await expect(page.getByAltText('01.png の提出画像')).toHaveCount(0);
+  await page.getByText('番号×提出画像の対応一覧を開く').click();
+  await page.getByRole('button', { name: /01\.png の提出画像/ }).click();
   const dialog = page.getByRole('dialog', { name: '01.png' });
   await expect(dialog.getByRole('img')).toBeVisible();
   await dialog.getByLabel('プレビュー背景').selectOption('black');
@@ -152,7 +152,7 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await expect(dialog.getByRole('img')).toHaveClass('image-small');
   await dialog.getByRole('button', { name: '画像を閉じる' }).click();
   await expect(dialog).toBeHidden();
-  const preview = await page.getByAltText('01.png の提出PNG').evaluate(async node =>
+  const preview = await page.getByAltText('01.png の提出画像').evaluate(async node =>
     Array.from(new Uint8Array(await (await fetch(node.src)).arrayBuffer())));
   expect(Buffer.from(preview)).toEqual(await archive.file('01.png').async('nodebuffer'));
   const handoff = await download(page, '申請代行に渡す3点セットを保存する');

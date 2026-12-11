@@ -169,8 +169,8 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     ...(textBoxes.map(boundsForTextBox).some(box => box.left < 0 || box.top < 0 || box.right > frame.width || box.bottom > frame.height)
       ? ['文字の一部が提出枠からはみ出しています。位置やサイズを調整してください。'] : []),
     ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
-    ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。位置ずれや切れを確認してください。'] : []),
-    ...(!blank && (clipped || touchesFrame || (frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
+    ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。絵が欠けていなければ、そのまま提出できます。'] : []),
+    ...(!blank && (clipped || touchesFrame || (frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出画像の端に絵が触れています。'] : [])
   ];
   let left = frame.width, top = frame.height, right = -1, bottom = -1;
   for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
@@ -182,10 +182,8 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   if (!blank && frame.margin) {
     const { x, y, w, h } = frame.visible;
     const nearest = Math.min(x, y, frame.width - x - w, frame.height - y - h);
-    if (nearest < frame.margin - 1e-7 || (activeText && margins && Math.min(...margins) < frame.margin)) {
+    if (nearest < frame.margin - 1e-7) {
       warnings.push('絵が10pxの余白ガイドを超えています。公式の推奨は10px以上の余白です。');
-    } else if (nearest < frame.margin + 1e-7) {
-      warnings.push('絵が10pxの余白ガイドに触れています。余白を増やすには内側へ動かしてください。');
     }
   }
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);

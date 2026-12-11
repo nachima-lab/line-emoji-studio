@@ -160,7 +160,7 @@ export function measureChecks(work, records, zipBytes) {
   const measured = records.length - unmeasured.length;
   const total = work.count + (work.type === 'sticker' ? 2 : 1);
   if (missing.length || regular.filter(row => row.metrics).length !== work.count) {
-    issue('枚数', '登録 ' + (work.count - missing.length) + '/' + work.count + '枚。提出用PNG生成 '
+    issue('枚数', '登録 ' + (work.count - missing.length) + '/' + work.count + '枚。提出画像の作成 '
       + regular.filter(row => row.metrics).length + '/' + work.count + '枚。'
       + (missing.length ? '未登録 — ' + missing.join('、') : '原画と画像の生成状況を確認してください。'));
   }
@@ -171,7 +171,7 @@ export function measureChecks(work, records, zipBytes) {
       issue(label, (work.submission?.[key] ? '選択済み。' : '未選択。') + key + '.png を生成できないため実測できません（規格 ' + size + 'px）。');
     }
   }
-  const coverage = '提出用PNG生成 ' + measured + '/' + total + '枚。';
+  const coverage = '提出画像の作成 ' + measured + '/' + total + '枚。';
   if (measured !== total) for (const name of ['PNG・透過', '書き出しサイズ', 'PNG容量', '72dpi以上・RGB', '余白', '全面透明・空白']) {
     issue(name, coverage + '生成できなかった画像は実測できません。' + (unmeasured.length ? '未計測 — ' + unmeasured.join('、') : ''));
   }
@@ -204,7 +204,7 @@ export function measureChecks(work, records, zipBytes) {
       }
     }
   }
-  if (zipBytes == null) issue('ZIP容量', coverage + '提出用PNGが揃っていないためZIPを生成できず、容量は実測できません（上限' + limits[work.type] / 1e6 + 'MB）。');
+  if (zipBytes == null) issue('ZIP容量', coverage + '提出画像が揃っていないためZIPを生成できず、容量は実測できません（上限' + limits[work.type] / 1e6 + 'MB）。');
   else if (zipBytes > limits[work.type]) issue('ZIP容量', bytesText(zipBytes) + '。上限' + limits[work.type] / 1e6 + 'MB');
   for (const check of textChecks(publication(work))) for (const reason of check.reasons) {
     issue('公開情報', check.label + ' — ' + check.length + '/' + check.limit + '、' + reason);

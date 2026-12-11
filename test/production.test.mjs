@@ -81,7 +81,7 @@ test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式
   const [first, second] = initial.work.designs;
   assert.equal(first.imageId, second.imageId);
   assert.throws(() => reviewImage(first, 'ok', { blank: true }), /空白/);
-  assert.throws(() => reviewImage(first, 'ok', { error: 'failed' }), /再試行/);
+  assert.throws(() => reviewImage(first, 'ok', { error: 'failed' }), /チェックをやり直す/);
   assert.equal(reviewImage(first, 'ok', { error: 'failed' }, true).imageReview, 'ok');
   const strokes = [
     { layer: 1, mode: 'erase', size: 5, points: [{ x: 10, y: 10 }] },

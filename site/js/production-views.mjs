@@ -320,5 +320,5 @@ export function looseView(work, commands, runtime, fromLettering = false) {
     note('001.png、01.png、1.png のような名前は番号を自動で割り当てます。別の名前は登録前に番号を選べます。'),
     note('未登録の番号には追加します。登録済みの番号を選ぶと、元の画像を差し替えて確認状態を未確認に戻します。'),
     labeled('文字入れ済み画像の配置を維持する（提出サイズまたは4倍）', keep),
-    labeled('バラ画像を選ぶ（複数可）', field), button('選んだ画像の判定を再試行する', inspect), result, box), preview, next];
+    labeled('バラ画像を選ぶ（複数可）', field), button('選んだ画像のチェックをやり直す', inspect), note('チェックに失敗したときや、表示が古いときに押してください。'), result, box), preview, next];
 }
