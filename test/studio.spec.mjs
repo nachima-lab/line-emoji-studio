@@ -432,8 +432,9 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
   await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
 });
 
-test('作品とシリーズを最近の順に絞って表示し、作品セットだけを削除する', async ({ page }) => {
+referenceTest('作品とシリーズを最近の順に絞って表示し、作品セットだけを削除する', async ({ page }) => {
   await page.goto('./');
+  await expect(main(page).getByRole('link', { name: 'スタンプを作る' })).toBeVisible();
   await page.evaluate(async () => {
     const { createSeries, createWork, createImage } = await import('./js/model.mjs');
     const { openDatabase, repository } = await import('./js/db.mjs');
