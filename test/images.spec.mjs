@@ -839,6 +839,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
     }
     return { count, width: canvas.width, height: canvas.height, bounds: [left, top, right, bottom] };
   });
+  await expect(image).toHaveAttribute('src', /^blob:/, { timeout: 20000 });
   await expect.poll(async () => (await image.evaluate(measure)).count).toBeGreaterThan(100);
   const preview = await image.evaluate(measure);
   await page.getByRole('link', { name: 'この画像を保存する', exact: true }).click();
