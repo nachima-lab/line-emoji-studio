@@ -144,6 +144,7 @@ html.image-editor-open, .image-editor-open body { overflow: hidden; overscroll-b
   overscroll-behavior: none;
   padding: 0 .5rem max(1rem, env(safe-area-inset-bottom));
 }
+.image-adjust-scroll .masthead { padding-top: 0; }
 .image-adjust-scroll .save-status { position: static; }
 .image-adjust-scroll .save-status[data-state="failed"] {
   position: fixed;

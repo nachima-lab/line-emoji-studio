@@ -19,6 +19,7 @@ import { publication, submissionKey, withTagDrafts } from './submission.mjs';
 import { submissionView, publicationView, tagsView } from './submission-views.mjs';
 
 const page = document.querySelector('#page');
+const masthead = document.querySelector('.masthead');
 const crumbs = document.querySelector('#breadcrumbs');
 const status = document.querySelector('#save-status');
 const saveText = document.querySelector('#save-text');
@@ -625,8 +626,11 @@ async function start() {
     const editor = content?.[0]?.querySelector?.('.image-adjust-scroll');
     const editorOpen = Boolean(editor);
     document.documentElement.classList.toggle('image-editor-open', editorOpen);
-    if (editor) editor.prepend(crumbs, status, notice);
-    else if (page.contains(status)) page.before(crumbs, status, notice);
+    if (editor) editor.prepend(masthead, crumbs, status, notice);
+    else if (page.contains(status)) {
+      page.parentElement.before(masthead);
+      page.before(crumbs, status, notice);
+    }
     page.replaceChildren(...(content ?? [views.el('h1', {}, '画面が見つかりません'), views.el('a', { href: routes.home }, 'ホームへ戻る')]).filter(Boolean));
   }
 
