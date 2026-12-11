@@ -134,7 +134,7 @@ html.image-editor-open, .image-editor-open body { overflow: hidden; overscroll-b
   grid-template-rows: auto minmax(0, 1fr);
   width: min(100%, 48rem);
   margin-inline: auto;
-  padding: env(safe-area-inset-top) max(.5rem, env(safe-area-inset-right)) 0 max(.5rem, env(safe-area-inset-left));
+  padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left));
   background: #f7f6ef;
   z-index: 2;
 }

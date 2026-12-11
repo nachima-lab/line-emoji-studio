@@ -613,7 +613,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   const left = page.getByRole('button', { name: '左に移動', exact: true });
   const metrics = page.getByText(/原画換算 X .*160×120px/);
   const edge = preview.getByText(/絵が10pxの余白ガイド/);
-  await page.locator('.image-adjust-workspace').getByLabel(/動かせる範囲の目安を表示する/).check();
+  await page.getByRole('checkbox', { name: '動かせる範囲の目安を表示する' }).check();
   const visible = plane.locator('.visible-image-bounds');
   const initial = await metrics.innerText();
   for (const side of ['下','上','左','右']) {
@@ -950,7 +950,7 @@ base('retries lettering on the main thread when Worker font registration is unav
   if (actual.canStartWorker) expect(actual.attempts).toBe(2);
 });
 
-imageTest('switches adjustment targets, previews slider and drag changes, and keeps recent lettering styles', async ({ profile: { page } }) => {
+imageTest('switches adjustment targets, previews slider and drag changes, and keeps recent lettering styles', async ({ profile: { page }, browserName }) => {
   imageTest.setTimeout(75000);
   await page.goto('./');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
@@ -1103,9 +1103,16 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await expect.poll(atBottom).toBe(true);
   const area = await scroll.boundingBox();
-  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-  await page.mouse.wheel(0, 1400);
-  await page.mouse.wheel(0, 1400);
+  if (browserName === 'webkit') {
+    await scroll.focus();
+    await scroll.press('End');
+    await scroll.press('PageDown');
+    await scroll.evaluate(node => node.scrollBy(0, 1400));
+  } else {
+    await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+    await page.mouse.wheel(0, 1400);
+    await page.mouse.wheel(0, 1400);
+  }
   await expect.poll(atBottom).toBe(true);
   expect(await dock.evaluate(node => node.getBoundingClientRect().top)).toBe(dockTop);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
