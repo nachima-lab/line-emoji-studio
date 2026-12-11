@@ -408,11 +408,14 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
   const bytes = await readFixture('phase-0-v1.zip');
   const zip = await JSZip.loadAsync(bytes);
   const { series, work } = JSON.parse(await zip.file('design.json').async('string'));
-  await page.goto('./');
-  await main(page).getByRole('link', { name: '絵文字を作る' }).waitFor();
+  await page.route('**/migration-seed.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>旧IndexedDBの準備</title>' }));
+  await page.goto('./migration-seed.html');
   await page.evaluate(({ series, work }) => new Promise((resolve, reject) => {
     const request = indexedDB.open('line-emoji-studio', 1);
     request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => {
+      for (const store of ['series', 'works', 'images', 'meta']) request.result.createObjectStore(store, { keyPath: 'id' });
+    };
     request.onsuccess = () => {
       const tx = request.result.transaction(['series', 'works'], 'readwrite');
       tx.objectStore('series').add(series);
@@ -422,7 +425,6 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
     };
   }), { series, work });
   await page.goto('./#/sticker/' + series.id + '/' + work.id);
-  await page.reload();
   await expect(main(page).getByText('個別設計 0/8', { exact: true })).toBeVisible();
   await openPanel(page, '控えの保存');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
