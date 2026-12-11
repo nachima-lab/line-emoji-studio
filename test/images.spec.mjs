@@ -853,7 +853,8 @@ imageTest('edits layered text and renders the same lettering preview and export'
     return (0, eval)(source)(img);
   }, { url, source: measure.toString() });
   expect([exported.width, exported.height]).toEqual([1480, 1280]);
-  exported.bounds.forEach((bound, index) => expect(Math.abs(bound / 4 - preview.bounds[index])).toBeLessThan(2));
+  // Hinting and antialiasing can move the fully opaque edge by two submission pixels.
+  exported.bounds.forEach((bound, index) => expect(Math.abs(bound / 4 - preview.bounds[index])).toBeLessThanOrEqual(2));
 });
 
 base('retries lettering on the main thread when Worker font registration is unavailable', async ({ page }) => {
