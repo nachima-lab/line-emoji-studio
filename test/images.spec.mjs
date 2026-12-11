@@ -1,3 +1,4 @@
+import { createTextPart } from '../site/js/text-model.mjs';
 import { test as base, expect, chromium, webkit } from 'playwright/test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -529,9 +530,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   const preview = page.locator('.image-adjust-preview');
   const plane = preview.locator('.image-gesture-plane');
   const size = page.getByLabel('表示サイズ');
-  const caption = preview.locator('figcaption');
-  await expect(caption).toContainText('枠の内側が提出画像です（スタンプ 370×320px）。');
-  await expect(caption).toContainText('内側10pxの余白ガイド');
+  await expect(preview.locator('figcaption')).toHaveCount(0);
   await expect(plane).toHaveClass(/image-checker/);
   await expect(preview.locator('.image-preview')).not.toHaveClass(/image-checker/);
   await expect(plane).toHaveCSS('outline-style', 'solid');
@@ -544,7 +543,6 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
     await expect(guide).toHaveCSS('stroke', 'rgb(24, 42, 38)');
     await expect(plane.locator('.image-margin-guide .light')).toHaveCSS('stroke', 'rgb(255, 255, 255)');
   }
-  const captionText = await caption.innerText();
   await size.selectOption('real');
   await expect.poll(() => plane.evaluate(node => {
     const surface = node.parentElement;
@@ -556,10 +554,8 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
       && guide.top > frame.top && guide.bottom < frame.bottom && surface.scrollWidth === surface.clientWidth;
   })).toBe(true);
   const fullWidth = (await plane.boundingBox()).width;
-  await expect(caption).toHaveText(captionText, { useInnerText: true });
   await size.selectOption('small');
   expect((await plane.boundingBox()).width).toBeLessThan(fullWidth);
-  await expect(caption).toHaveText(captionText, { useInnerText: true });
 
   await openPanel(page, '白背景の透過設定');
   await page.getByLabel('白背景を透過する').uncheck();
@@ -792,6 +788,9 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
   await expect(threshold).toHaveValue('242');
 });
 
+const textGroup = (page, name) => page.getByRole('group', { name: '文字入れの操作グループ' })
+  .getByRole('button', { name, exact: true }).click();
+
 imageTest('edits layered text and renders the same lettering preview and export', async ({ profile: { page } }) => {
   await page.goto('./');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
@@ -807,12 +806,14 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await input.fill('ありがとう\nABC');
   await input.blur();
   await page.getByRole('combobox', { name: 'フォント', exact: true }).selectOption('dela');
+  await textGroup(page, '色とフチ');
   await page.getByLabel('文字色コード').fill('#FF00FF');
   await page.getByLabel('文字色コード').blur();
+  await textGroup(page, '文字');
   await page.getByRole('button', { name: '複製', exact: true }).click();
   await page.getByLabel('書く方向').selectOption('vertical');
-  await page.getByRole('button', { name: '文字を右へ移動' }).click();
   await expect(page.locator('.text-part-box')).toBeVisible();
+  await textGroup(page, 'プリセット');
   await page.getByLabel('プリセット名').fill('定番');
   await page.getByRole('button', { name: 'この書式をプリセットに保存する' }).click();
   await saved(page);
@@ -896,13 +897,14 @@ base('retries lettering on the main thread when Worker font registration is unav
 });
 
 imageTest('switches adjustment targets, previews slider and drag changes, and keeps recent lettering styles', async ({ profile: { page } }) => {
-  imageTest.setTimeout(45000);
+  imageTest.setTimeout(75000);
   await page.goto('./');
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
   const source = await JSZip.loadAsync(await readFile('test/fixtures/phase-4-sticker-8.zip'));
   const manifest = JSON.parse(await source.file('design.json').async('string'));
   manifest.series.textPresets = Array.from({ length: 10 }, (_, index) => ({ id: crypto.randomUUID(), name: '書式' + index,
     fontId: 'dela', weight: 400, color: '#92BCDE', outline: { enabled: true, width: 1, color: '#173620' } }));
+  manifest.work.designs[0].imageProduction.settings.textParts = [createTextPart(), createTextPart(), createTextPart(undefined, '残す')];
   source.file('design.json', JSON.stringify(manifest));
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({
     name: 'lettering.zip', mimeType: 'application/zip', buffer: await source.generateAsync({ type: 'nodebuffer' })
@@ -917,26 +919,58 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(page.getByRole('button', { name: '右に移動', exact: true })).toBeHidden();
   const add = page.getByRole('button', { name: '文字パーツを追加する' });
   const input = page.getByLabel('パーツの文字（入力を確定すると保存）');
+  const row = index => page.getByRole('button', { name: '文字パーツ ' + index + ' を削除', exact: true });
+  const rows = page.locator('.text-part-row');
+  const eraseDialogs = [];
+  const rejectUnexpected = async dialog => { eraseDialogs.push(dialog.message()); await dialog.dismiss(); };
+  page.on('dialog', rejectUnexpected);
+  await add.click();
+  await expect(rows).toHaveCount(3);
+  await row(2).click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().getByRole('button', { name: /^1 （空の文字パーツ）/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(eraseDialogs).toEqual([]);
+  await expect(page.getByText('文字パーツを削除しました。')).toBeVisible();
   await add.click();
   await expect(input).toBeFocused();
-  await add.click();
-  await expect(page.getByRole('button', { name: /空の文字パーツ/ })).toHaveCount(1);
-  await page.getByRole('button', { name: '削除', exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  await textGroup(page, 'プリセット');
+  await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(input).toBeFocused();
+  await expect(page.getByRole('combobox', { name: 'フォント', exact: true })).toHaveValue('dela');
+  await row(2).click();
+  expect(eraseDialogs).toEqual(['この文字パーツを削除しますか？']);
+  await expect(rows).toHaveCount(2);
+  page.off('dialog', rejectUnexpected);
+  page.once('dialog', dialog => dialog.accept());
+  await row(2).click();
+  await expect(rows).toHaveCount(1);
+  await row(1).click();
   await expect(input).toHaveCount(0);
   await add.click();
+  await page.getByRole('combobox', { name: 'フォント', exact: true }).selectOption('noto');
   await input.fill('ちょっとまって、ほんと！？');
+  await textGroup(page, '色とフチ');
+  await expect(input).toBeHidden();
+  await textGroup(page, '文字');
+  await expect(input).toHaveValue('ちょっとまって、ほんと！？');
   await imageTab.click();
   await textTab.click();
   await expect(input).toHaveValue('ちょっとまって、ほんと！？');
+  await expect(page.locator('.image-adjust-preview figcaption, .image-drag-hint')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: '太さ', exact: true })).toBeVisible();
 
+  await textGroup(page, 'プリセット');
   const presets = page.locator('select[name=textPreset]');
   await expect(presets.locator('option')).toHaveCount(10);
   await presets.selectOption({ label: '書式7' });
   await expect(page.getByRole('button', { name: '選んだ書式を適用する' })).toHaveCount(1);
   await page.getByRole('button', { name: '選んだ書式を適用する' }).click();
+  await textGroup(page, '文字');
   await expect(page.getByRole('combobox', { name: '太さ', exact: true })).toHaveCount(0);
   await page.getByLabel('書く方向').selectOption('vertical');
+  await textGroup(page, '色とフチ');
   await page.getByLabel('文字色コード').fill('#FF00FF');
   await page.getByLabel('文字色コード').blur();
   await page.getByRole('button', { name: 'フチ色に #FF00FF を使う' }).click();
@@ -955,6 +989,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
     ['フチの太さ（px）','0','10','0.1','1.5'], ['文字サイズ（px）','8','160','1','28'],
     ['文字間隔（px）','-10','40','0.5','1.5'], ['行間（倍率）','0.8','2.5','0.05','1.25']
   ]) {
+    await textGroup(page, label.startsWith('フチ') ? '色とフチ' : '大きさと位置');
     const slider = page.getByRole('slider', { name: label });
     await expect(slider).toHaveAttribute('min', min);
     await expect(slider).toHaveAttribute('max', max);
@@ -969,6 +1004,9 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(preview).not.toHaveAttribute('src', oldSource);
   await expect(live).toBeHidden();
   const initialSource = await preview.getAttribute('src');
+  await expect(page.locator('.text-slider-header').filter({ hasText: '文字の回転（度）' })
+    .getByRole('button', { name: '0度に戻す' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^文字を[上下左右]へ移動$/ })).toHaveCount(0);
   await rotate.evaluate(node => {
     node.value = '30';
     node.dispatchEvent(new Event('input', { bubbles: true }));
@@ -996,8 +1034,10 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect.poll(getPosition).toBe(initialX);
   await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
 
+  await textGroup(page, 'プリセット');
   await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
   await expect(input).toBeFocused();
+  await expect(page.locator('.text-part-actions')).toHaveText('前面へ移動背面へ移動複製削除');
   await input.fill('テスト');
   const beforeSecond = await preview.getAttribute('src');
   await input.blur();
@@ -1006,14 +1046,16 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(input).toHaveValue('ちょっとまって、ほんと！？');
   await page.getByRole('button', { name: '次のパーツ' }).click();
   await expect(input).toHaveValue('テスト');
+  await textGroup(page, '大きさと位置');
   await page.getByRole('button', { name: '文字を提出枠の中央へ移動' }).click();
   await expect.poll(getPosition).not.toBe(initialX);
-  await plane.scrollIntoViewIfNeeded();
+  await textGroup(page, '文字');
   await page.getByRole('button', { name: '前のパーツ' }).click();
   await plane.scrollIntoViewIfNeeded();
   const centeredFrame = await plane.boundingBox();
   await page.mouse.click(centeredFrame.x + centeredFrame.width / 2, centeredFrame.y + centeredFrame.height / 2);
   await expect(input).toHaveValue('テスト');
+  await textGroup(page, 'プリセット');
   await presets.selectOption({ label: '書式7' });
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: '選んだプリセットを削除する' }).click();

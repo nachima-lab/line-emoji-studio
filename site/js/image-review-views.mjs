@@ -68,12 +68,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   const liveCanvas = el('canvas', { class: 'text-live-preview', hidden: '', 'aria-hidden': 'true' });
   const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, motionText, liveCanvas, guide, visibleBox, textBox);
   const surface = el('div', { class: 'image-preview' }, plane);
-  const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
-    stamp ? el('br') : null, stamp ? '点線は内側10pxの余白ガイドです。' : null);
-  const dragHint = note('ドラッグで画像を動かせます。');
-  dragHint.classList.add('image-drag-hint');
   const edgeStatus = el('p', { class: 'image-edge-warning', role: 'status', hidden: '' });
-  const sizeHint = note('実寸は画面に収まる最大サイズで表示します。提出サイズは同じです。');
   const options = select('プレビュー背景', 'imageBackground', { checker: '市松模様', white: '白', black: '黒', chat: 'トーク風' }, 'checker');
   const size = select('表示サイズ', 'imageSize', { real: '実寸', small: '縮小' }, matchMedia('(max-width: 600px)').matches ? 'small' : 'real');
   function applySize(value) {
@@ -426,7 +421,6 @@ export function imageEditor(series, work, item, commands, runtime) {
     savePresets: presets => commands.saveTextPresets(series.id, presets),
     onSelection: id => { selectedTextPart = id; drawTextBox(); },
     getBox: id => preview?.textBoxes?.find(box => box.id === id),
-    getStep: () => Number(step.querySelector('select').value),
     dimensions: { width: spec.width ?? spec.maxWidth, height: spec.height ?? spec.maxHeight }
   });
   const cropControls = el('details', {}, el('summary', {}, '原画の切り出し枠を調整'),
@@ -441,8 +435,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       cropUndo));
   const imagePanel = el('div', { id: 'image-adjust-panel', role: 'tabpanel', 'aria-labelledby': 'image-adjust-tab' },
       card(heading('提出PNGの位置と大きさ'),
-        note(stamp ? '点線は推奨の10px余白です。見える絵は提出枠の端まで移動でき、点線を超えると警告が出ます。'
-          : '絵が切れない範囲で動かしてください。端に触れると警告が出ます。'), step,
+        step,
         actions(...[['上に移動', 'y', -4], ['左に移動', 'x', -4], ['右に移動', 'x', 4], ['下に移動', 'y', 4],
           ['倍率を下げる', 'scale', -.05], ['倍率を上げる', 'scale', .05]].map(([label, key, delta]) =>
           button(label, () => adjust(key, key === 'scale' ? delta : Math.sign(delta) * Number(step.querySelector('select').value))))),
@@ -494,7 +487,6 @@ export function imageEditor(series, work, item, commands, runtime) {
     stopMotion();
     visibleBox.hidden = mode !== 'image' || !showBounds.checked || !preview || preview.result.blank;
     drawTextBox();
-    dragHint.textContent = mode === 'text' ? 'ドラッグで文字を動かせます。画像の位置は固定しています。' : 'ドラッグで画像を動かせます。';
     tabButtons.forEach((control, index) => {
       const active = index === Number(mode === 'text');
       control.setAttribute('aria-selected', String(active));
@@ -505,8 +497,8 @@ export function imageEditor(series, work, item, commands, runtime) {
   return [title(item.number + ' の画像を調整'), note('提出PNGを見ながら調整します。原画は保持され、調整は自動保存されます。'),
     actions(position > 0 ? navigate(neighbors[position - 1]) : null, position < neighbors.length - 1 ? navigate(neighbors[position + 1]) : null),
     el('div', { class: 'image-adjust-workspace' },
-      el('figure', { class: 'image-adjust-preview' }, surface, caption, dragHint, edgeStatus),
-      el('div', { class: 'image-layout image-adjust-display' }, options, size), sizeHint,
+      el('figure', { class: 'image-adjust-preview' }, surface, edgeStatus),
+      el('div', { class: 'image-layout image-adjust-display' }, options, size),
       el('div', { class: 'actions edit-tabs', role: 'tablist', 'aria-label': '編集する対象' }, ...tabButtons),
       imagePanel, textPanel, result, progress, box, checks, warningDetails),
     recrop?.dialog, eraser?.dialog,
