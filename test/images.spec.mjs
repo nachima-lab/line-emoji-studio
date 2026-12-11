@@ -231,6 +231,7 @@ imageTest('約17MBの2400px画像を選択・登録し、番号別の判定と�
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
   await expect(main(page).getByText('1件の判定が完了しました。')).toBeVisible({ timeout: 25000 });
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  await openPanel(page, '詳しい数値を見る');
   await expect(main(page).getByText('提出枠 370×320px', { exact: false })).toBeVisible({ timeout: 25000 });
   const alpha = await page.getByAltText('提出画像のプレビュー').evaluate(async image => {
     await image.decode();
@@ -571,6 +572,7 @@ imageTest('提出枠と10pxガイドを見分けられ、透明な外側を除�
   await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(file('001.png', Buffer.from(padded, 'base64')));
   await page.getByRole('button', { name: '割り当てた画像を登録する' }).click();
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
+  await expect(page.getByText('1件の判定が完了しました。', { exact: true })).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   const preview = page.locator('.image-adjust-preview');
   const plane = preview.locator('.image-gesture-plane');
