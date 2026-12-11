@@ -313,7 +313,7 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
     const missing = customFontId(part.fontId) && !choices.some(row => row.id === part.fontId);
     if (missing) choices.push({ id: part.fontId, name: '削除済みフォント（Noto Sans JPで代替）', weights: [400] });
     const font = choices.find(row => row.id === part.fontId);
-    const sample = note('見本　あいう ありがとう ABC');
+    const sample = note('見本　あいう　アイウ　ABC');
     fetchTextFonts([{ ...part, text: sample.textContent }], custom).then(installTextFonts).then(missing => {
       if (sample.isConnected) {
         sample.style.font = fontCSS(effectiveFont(part, custom), 24);

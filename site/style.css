@@ -119,18 +119,42 @@ dialog::backdrop { background: #172a26aa; }
 .brush-cursor { position: absolute; border: 2px solid #df2828; background: #df282829; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }
 
 .image-adjust-dock {
-  position: sticky;
-  top: calc(env(safe-area-inset-top) + var(--save-status-height, 2.5rem));
-  z-index: 1;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: .65rem;
   padding: .25rem;
 }
 .image-adjust-preview { margin: 0; }
-.image-adjust-workspace [role="tabpanel"] :is(button, summary, input, textarea, select) {
-  scroll-margin-block-start: calc(var(--adjust-dock-height, 12rem) + var(--save-status-height, 2.5rem) + 1rem);
+html.image-editor-open, .image-editor-open body { overflow: hidden; overscroll-behavior: none; }
+.image-editor-open body { position: fixed; inset: 0; }
+.image-adjust-workspace {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  padding: env(safe-area-inset-top) max(.5rem, env(safe-area-inset-right)) 0 max(.5rem, env(safe-area-inset-left));
+  background: #f7f6ef;
+  z-index: 2;
 }
+.image-adjust-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  padding: 0 .5rem max(1rem, env(safe-area-inset-bottom));
+}
+.image-adjust-scroll .save-status { position: static; }
+.image-adjust-scroll .save-status[data-state="failed"] {
+  position: fixed;
+  inset: auto 0 0;
+  padding: .5rem max(1rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-bottom));
+  z-index: 3;
+}
+.image-adjust-scroll :is(button, summary, input, textarea, select) { scroll-margin-block-start: .5rem; }
+.image-dock-bar { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; }
+.image-dock-bar span { margin-inline-end: auto; font-size: .875rem; }
+.image-dock-bar button { min-height: 36px; padding-block: 0; }
 .image-adjust-display { gap: .3rem; }
 .image-adjust-display select { margin: 0; }
 .image-adjust-dock .edit-tabs { gap: .3rem; margin-block: .3rem; }

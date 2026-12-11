@@ -966,6 +966,8 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();
   await expect(page.getByText('8件の判定が完了しました。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '画像のチェックをやり直す', exact: true })).toBeVisible();
+  await expect(page.getByText('チェックに失敗したときや、表示が古いときに押してください。')).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   const textTab = page.getByRole('tab', { name: '文字入れ' });
   const imageTab = page.getByRole('tab', { name: '画像調整' });
@@ -973,7 +975,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   const dock = page.locator('.image-adjust-dock');
   const groups = dock.getByRole('group', { name: '文字入れの操作グループ' });
   await expect(groups.getByRole('button')).toHaveCount(4);
-  await expect(dock).toHaveCSS('position', 'sticky');
+  await expect(page.locator('.image-adjust-workspace')).toHaveCSS('position', 'fixed');
   await expect(groups).toHaveCSS('flex-wrap', 'nowrap');
   await expect(page.getByRole('button', { name: '右に移動', exact: true })).toBeHidden();
   const add = page.getByRole('button', { name: '文字パーツを追加する' });
@@ -997,6 +999,7 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(page.getByText('文字パーツを削除しました。')).toBeVisible();
   await add.click();
   await expect(input).toBeFocused();
+  await expect(page.getByText('見本　あいう　アイウ　ABC', { exact: true })).toBeVisible();
   await expect(rows).toHaveCount(2);
   await textGroup(page, '文字');
   await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
@@ -1086,6 +1089,28 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect(preview).not.toHaveAttribute('src', initialSource);
   await expect(live).toBeHidden();
   await saved(page);
+  const collapse = dock.getByRole('button', { name: 'プレビューの操作欄を畳む' });
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  await collapse.click();
+  const expand = dock.getByRole('button', { name: 'プレビューの操作欄を開く' });
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(dock.getByText('文字入れ・大きさと位置', { exact: true })).toBeVisible();
+  await expect(textTab).toBeHidden();
+  await expect(page.getByLabel('表示サイズ')).toBeHidden();
+  const scroll = page.getByRole('region', { name: '画像の調整操作' });
+  const dockTop = await dock.evaluate(node => node.getBoundingClientRect().top);
+  const atBottom = () => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight <= 1);
+  await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect.poll(atBottom).toBe(true);
+  const area = await scroll.boundingBox();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await page.mouse.wheel(0, 1400);
+  await page.mouse.wheel(0, 1400);
+  await expect.poll(atBottom).toBe(true);
+  expect(await dock.evaluate(node => node.getBoundingClientRect().top)).toBe(dockTop);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const topContent = page.getByRole('heading', { name: '001 の画像を調整', exact: true });
+  expect((await topContent.boundingBox()).y + (await topContent.boundingBox()).height).toBeLessThan(area.y);
   const plane = page.locator('.image-gesture-plane');
   await plane.scrollIntoViewIfNeeded();
   const frame = await plane.boundingBox();
@@ -1102,6 +1127,9 @@ imageTest('switches adjustment targets, previews slider and drag changes, and ke
   await expect.poll(getPosition).toBe(initialX);
   await expect(box).toHaveAttribute('style', /rotate\(30deg\)/);
 
+  await expand.click();
+  await expect(textTab).toHaveAttribute('aria-selected', 'true');
+  await expect(groups.getByRole('button', { name: '大きさと位置', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await textGroup(page, '文字');
   await page.getByRole('button', { name: 'この書式で新しい文字を作る' }).click();
   await expect(input).toBeFocused();

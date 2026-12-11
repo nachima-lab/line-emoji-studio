@@ -21,9 +21,6 @@ import { submissionView, publicationView, tagsView } from './submission-views.mj
 const page = document.querySelector('#page');
 const crumbs = document.querySelector('#breadcrumbs');
 const status = document.querySelector('#save-status');
-new ResizeObserver(() => {
-  page.style.setProperty('--save-status-height', status.offsetHeight + 'px');
-}).observe(status);
 const saveText = document.querySelector('#save-text');
 const notice = document.querySelector('#notice');
 const noticeMessage = document.querySelector('#notice-message');
@@ -625,6 +622,11 @@ async function start() {
         if (validWork) content = exportView(series, work);
         break;
     }
+    const editor = content?.[0]?.querySelector?.('.image-adjust-scroll');
+    const editorOpen = Boolean(editor);
+    document.documentElement.classList.toggle('image-editor-open', editorOpen);
+    if (editor) editor.prepend(crumbs, status, notice);
+    else if (page.contains(status)) page.before(crumbs, status, notice);
     page.replaceChildren(...(content ?? [views.el('h1', {}, '画面が見つかりません'), views.el('a', { href: routes.home }, 'ホームへ戻る')]).filter(Boolean));
   }
 

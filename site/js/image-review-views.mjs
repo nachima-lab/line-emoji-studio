@@ -528,27 +528,37 @@ export function imageEditor(series, work, item, commands, runtime) {
     });
   }
   activateTab('image');
-  const dock = el('div', { class: 'image-adjust-dock' },
-    el('figure', { class: 'image-adjust-preview' }, surface, edgeStatus),
+  const dockControls = el('div', { id: 'image-dock-controls' },
     el('div', { class: 'image-layout image-adjust-display' }, options, size),
     el('div', { class: 'actions edit-tabs', role: 'tablist', 'aria-label': '編集する対象' }, ...tabButtons),
     lettering.groupButtons);
-  const workspace = el('div', { class: 'image-adjust-workspace' },
-    dock, imagePanel, textPanel, result, progress, box, checks, warningDetails);
-  const dockSize = new ResizeObserver(() => {
-    if (!dock.isConnected) { dockSize.disconnect(); return; }
-    workspace.style.setProperty('--adjust-dock-height', dock.offsetHeight + 'px');
-  });
-  dockSize.observe(dock);
-  return [title(item.number + ' の画像を調整'), note('提出画像を見ながら調整します。原画は保持され、調整は自動保存されます。'),
+  const dockLabel = el('span');
+  const fold = button('▲', () => setCollapsed(!dockControls.hidden));
+  fold.setAttribute('aria-controls', dockControls.id);
+  function setCollapsed(collapsed) {
+    const group = lettering.groupButtons.querySelector('[aria-pressed="true"]')?.textContent;
+    dockLabel.textContent = tab === 'text' ? '文字入れ' + (group ? '・' + group : '') : '画像調整';
+    dockLabel.hidden = !collapsed;
+    dockControls.hidden = collapsed;
+    fold.textContent = collapsed ? '▼' : '▲';
+    fold.setAttribute('aria-expanded', String(!collapsed));
+    fold.setAttribute('aria-label', collapsed ? 'プレビューの操作欄を開く' : 'プレビューの操作欄を畳む');
+  }
+  setCollapsed(false);
+  const dock = el('div', { class: 'image-adjust-dock' },
+    el('figure', { class: 'image-adjust-preview' }, surface, edgeStatus), dockControls,
+    el('div', { class: 'image-dock-bar' }, dockLabel, fold));
+  const scroller = el('div', { class: 'image-adjust-scroll', tabindex: '0', role: 'region', 'aria-label': '画像の調整操作' },
+    title(item.number + ' の画像を調整'), note('提出画像を見ながら調整します。原画は保持され、調整は自動保存されます。'),
     actions(position > 0 ? navigate(neighbors[position - 1]) : null, position < neighbors.length - 1 ? navigate(neighbors[position + 1]) : null),
-    workspace,
+    imagePanel, textPanel, result, progress, box, checks, warningDetails,
     recrop?.dialog, eraser?.dialog,
     actions(link('この画像を保存する', routes.lettering(work, item.number), 'button')),
     consultation,
     card(heading('画像の確認'), button('画像のチェックをやり直す', () => { persistAssessment = true; void schedule(true); }),
       note('チェックに失敗したときや、表示が古いときに押してください。'), reviewResult,
-      link('画像確認に戻る', routes.review(work), primary))];
+      link('画像確認に戻る', routes.review(work), primary)));
+  return [el('div', { class: 'image-adjust-workspace' }, dock, scroller)];
 }
 
 export function reviewView(series, work, commands, runtime, simulation = false) {
@@ -821,8 +831,10 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   queueMicrotask(() => { if (images.isConnected && registered.length) void scan(registered); });
   return [title('画像確認と完成イメージ'), counts, reviewCounts, link(letteringLabel, routes.lettering(work), 'button'), note(letteringHint),
     registered.length ? card(note('番号順に提出画像を並べています。各番号の判定を見て、調整や確認を進めます。'),
-      actions(enlarge, toggle, button('登録画像の判定をやり直す', () => scan(registered, true)),
+      actions(enlarge, toggle,
         button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),
+      button('画像のチェックをやり直す', () => scan(registered, true)),
+      note('チェックに失敗したときや、表示が古いときに押してください。'),
       labeled('要修正のみ表示', onlyFix), progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
       link('画像制作を開く', routes.production(work), primary)),
     selectionPanel, remake, images, batchDialog,
