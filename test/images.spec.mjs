@@ -798,6 +798,7 @@ imageTest('edits layered text and renders the same lettering preview and export'
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles('test/fixtures/phase-4-sticker-8.zip');
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();
+  await expect(page.getByText('8件の判定が完了しました。', { exact: true })).toBeVisible();
   await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
   const editorUrl = page.url();
   await page.getByRole('button', { name: '文字パーツを追加する', exact: true }).click();
