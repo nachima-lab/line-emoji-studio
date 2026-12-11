@@ -171,3 +171,10 @@ dialog::backdrop { background: #172a26aa; }
 
 .visible-image-bounds { position: absolute; pointer-events: none; border: 1px solid #007cae; outline: 1px solid #fff; }
 .image-motion:not([hidden]) ~ .visible-image-bounds { visibility: hidden; }
+
+.text-editor-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: .5rem; }
+button[aria-pressed='true'] { background: #185747; color: #fff; }
+.text-part-box { position: absolute; border: 1px solid #007cae; outline: 1px solid #fff; pointer-events: none; }
+
+.image-gesture-plane > .image-motion-text { position: absolute; inset: 0; display: none; pointer-events: none; }
+.image-motion:not([hidden]) + .image-motion-text:not([hidden]) { display: block; }

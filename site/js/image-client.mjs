@@ -1,3 +1,4 @@
+import { fetchTextFonts } from './text-fonts.mjs';
 import { processImage } from './image-render.mjs';
 
 export function imageProcessor() {
@@ -42,38 +43,45 @@ export function imageProcessor() {
             finish(new Error('画像を読み込めませんでした。ファイルを差し替えるか再試行してください。')));
         }, 0);
       }
-      if (fallback) {
-        useFallback();
-        return;
-      }
-      try {
-        worker = new Worker(new URL('./image-worker.mjs', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data: message }) => {
+      async function start() {
+        if (data.settings?.textParts?.some(part => part.text)) {
+          data = { ...data, textFonts: await fetchTextFonts(data.settings.textParts) };
           if (active !== finish) return;
-          if (message.progress) progress(message.progress);
-          else {
+        }
+        if (fallback) {
+          useFallback();
+          return;
+        }
+        try {
+          worker = new Worker(new URL('./image-worker.mjs', import.meta.url), { type: 'module' });
+          worker.onmessage = ({ data: message }) => {
+            if (active !== finish) return;
+            if (message.progress) progress(message.progress);
+            else {
+              worker.terminate();
+              worker = undefined;
+              if (message.unsupported) { fallback = true; useFallback(); }
+              else if (message.error) finish(new Error(message.error));
+              else finish(null, message.result);
+            }
+          };
+          worker.onerror = event => {
+            event.preventDefault();
+            if (active !== finish) return;
             worker.terminate();
             worker = undefined;
-            if (message.unsupported) { fallback = true; useFallback(); }
-            else if (message.error) finish(new Error(message.error));
-            else finish(null, message.result);
-          }
-        };
-        worker.onerror = event => {
-          event.preventDefault();
-          if (active !== finish) return;
-          worker.terminate();
+            fallback = true;
+            if (active === finish) useFallback();
+          };
+          worker.postMessage(data);
+        } catch {
+          worker?.terminate();
           worker = undefined;
           fallback = true;
-          if (active === finish) useFallback();
-        };
-        worker.postMessage(data);
-      } catch {
-        worker?.terminate();
-        worker = undefined;
-        fallback = true;
-        useFallback();
+          useFallback();
+        }
       }
+      start().catch(error => finish(error));
     });
   }
   return { run, cancel };

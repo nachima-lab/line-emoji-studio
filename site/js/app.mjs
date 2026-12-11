@@ -1,3 +1,4 @@
+import { validateTextParts, validateTextPresets, validateRecentTextStyle } from './text-model.mjs';
 import { letteringView } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt } from './consultation.mjs';
 import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
@@ -405,6 +406,16 @@ async function start() {
     changeFrames(id, numbers, changes, lastWhiteThreshold) {
       const targets = new Set(numbers);
       reviseDesigns(id, item => item.imageId && targets.has(item.number) ? reviseFrame(item, changes(item)) : item, lastWhiteThreshold === undefined ? {} : { lastWhiteThreshold });
+    },
+    changeTextParts(id, number, textParts, style) {
+      validateTextParts(textParts);
+      validateRecentTextStyle(style);
+      reviseDesigns(id, item => item.number === number && item.imageId ? reviseFrame(item, { textParts }) : item,
+        style ? { lastTextStyle: style } : {});
+    },
+    saveTextPresets(id, textPresets) {
+      validateTextPresets(textPresets);
+      stage('series', { ...tables.series.get(id), textPresets, updatedAt: now() });
     },
     recordReviews(id, entries, status, manual) {
       const values = new Map(entries.map(entry => [entry.number, entry.result]));

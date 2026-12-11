@@ -791,3 +791,101 @@ imageTest('背景ムラの境界警告、推定値と作品内のしきい値継
   await page.getByRole('button', {name:'透過を初期値でやり直す',exact:true}).click();
   await expect(threshold).toHaveValue('242');
 });
+
+imageTest('edits layered text and renders the same lettering preview and export', async ({ profile: { page } }) => {
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles('test/fixtures/phase-4-sticker-8.zip');
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();
+  await numberCard(page, '001').getByRole('link', { name: 'この画像を調整' }).click();
+  const editorUrl = page.url();
+  await page.getByRole('button', { name: '文字パーツを追加する', exact: true }).click();
+  const input = page.getByLabel('パーツの文字（入力を確定すると保存）');
+  await input.fill('ありがとう\nABC');
+  await input.blur();
+  await page.getByRole('combobox', { name: 'フォント', exact: true }).selectOption('dela');
+  await page.getByLabel('文字色コード').fill('#FF00FF');
+  await page.getByLabel('文字色コード').blur();
+  await page.getByRole('button', { name: 'パーツを複製する' }).click();
+  await page.getByLabel('書く方向').selectOption('vertical');
+  await page.getByRole('button', { name: '文字を右へ移動' }).click();
+  await expect(page.locator('.text-part-box')).toBeVisible();
+  await page.getByLabel('プリセット名').fill('定番');
+  await page.getByRole('button', { name: 'この書式をプリセットに保存する' }).click();
+  await saved(page);
+  await page.goto(editorUrl);
+  await page.getByRole('button', { name: /^2 ありがとう/ }).click();
+  await expect(page.getByLabel('書く方向')).toHaveValue('vertical');
+  await expect(page.getByText('定番', { exact: true })).toBeVisible();
+  const image = page.getByAltText('提出用PNGのプレビュー');
+  const measure = (async img => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let count = 0, left = canvas.width, top = canvas.height, right = 0, bottom = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] <= 245 || pixels[i + 1] >= 10 || pixels[i + 2] <= 245 || pixels[i + 3] !== 255) continue;
+      const x = (i / 4) % canvas.width, y = Math.floor(i / 4 / canvas.width);
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+      count++;
+    }
+    return { count, width: canvas.width, height: canvas.height, bounds: [left, top, right, bottom] };
+  });
+  await expect.poll(async () => (await image.evaluate(measure)).count).toBeGreaterThan(100);
+  const preview = await image.evaluate(measure);
+  await page.getByRole('link', { name: 'この画像を保存する', exact: true }).click();
+  await page.getByRole('button', { name: 'この画像を保存する', exact: true }).click();
+  const output = page.getByRole('link', { name: '01.png を端末に保存する' });
+  const url = await output.getAttribute('href');
+  const exported = await page.evaluate(async ({ url, source }) => {
+    const img = new Image();
+    img.src = url;
+    return (0, eval)(source)(img);
+  }, { url, source: measure.toString() });
+  expect([exported.width, exported.height]).toEqual([1480, 1280]);
+  exported.bounds.forEach((bound, index) => expect(Math.abs(bound / 4 - preview.bounds[index])).toBeLessThan(2));
+});
+
+base('retries lettering on the main thread when Worker font registration is unavailable', async ({ page }) => {
+  await page.goto('./');
+  const actual = await page.evaluate(async () => {
+    const { imageProcessor } = await import('./js/image-client.mjs');
+    const { createTextPart } = await import('./js/text-model.mjs');
+    const { fonts } = await import('./js/text-fonts.mjs');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 180;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const originalWorker = window.Worker;
+    let attempts = 0;
+    window.Worker = class {
+      postMessage(data) {
+        attempts += data.textFonts.filter(font => font.bytes instanceof ArrayBuffer).length;
+        queueMicrotask(() => this.onmessage({ data: { unsupported: true } }));
+      }
+      terminate() {}
+    };
+    try {
+      const part = { ...createTextPart(undefined, '文字'), x: 1, y: 1 };
+      const input = { blob, type: 'sticker', settings: { scale: 1, x: 0, y: 0, transparent: false, threshold: 242, textParts: [part] } };
+      const processed = await imageProcessor().run(input);
+      const loaded = [...document.fonts].some(face => face.family === 'Studio-noto' && face.weight === '700' && face.status === 'loaded');
+      return { attempts, canStartWorker: typeof OffscreenCanvas === 'function', loaded, missing: processed.fontWarnings,
+        blank: processed.result.blank, margin: Math.min(...processed.result.margins), fontCount: fonts.length };
+    } finally {
+      window.Worker = originalWorker;
+    }
+  });
+  expect(actual.loaded).toBe(true);
+  expect(actual.missing).toEqual([]);
+  expect(actual.blank).toBe(false);
+  expect(actual.margin).toBeLessThan(10);
+  if (actual.canStartWorker) expect(actual.attempts).toBe(2);
+});

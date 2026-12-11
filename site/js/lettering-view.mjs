@@ -116,10 +116,13 @@ export function letteringView(work, commands, runtime, number) {
     try {
       const archive = selected.length > 1 ? new globalThis.JSZip() : null;
       let blob, filename;
+      const missingFonts = new Set();
       for (const [index, { item }] of selected.entries()) {
         status.textContent = (index + 1) + '/' + selected.length + '枚を書き出しています。';
         filename = String(Number(item.number)).padStart(work.type === 'sticker' ? 2 : 3, '0') + '.png';
-        ({ png: blob } = await run(item, factor));
+        const rendered = await run(item, factor);
+        blob = rendered.png;
+        for (const font of rendered.fontWarnings ?? []) missingFonts.add(font);
         if (!grid.isConnected) return;
         archive?.file(filename, await blob.arrayBuffer());
       }
@@ -131,7 +134,8 @@ export function letteringView(work, commands, runtime, number) {
       downloadUrl = runtime.url(blob);
       // Keep a real download link so Safari can save from a fresh user gesture.
       result.replaceChildren(el('a', { class: 'button primary', href: downloadUrl, download: filename }, filename + ' を端末に保存する'));
-      status.textContent = selected.length + '枚の準備ができました。リンクを押して端末に保存してください。';
+      status.textContent = selected.length + '枚の準備ができました。リンクを押して端末に保存してください。'
+        + (missingFonts.size ? ' 代替表示に切り替えたフォント：' + [...missingFonts].join('、') : '');
     } catch (error) {
       if (grid.isConnected) {
         message(box, error);

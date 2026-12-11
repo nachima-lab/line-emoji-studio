@@ -1,3 +1,4 @@
+import { textEditor } from './text-editor.mjs';
 import { letteringHint, letteringLabel } from './lettering-view.mjs';
 import { specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
@@ -20,7 +21,7 @@ function judgment(result, duplicate = [], quiet = false) {
 }
 
 const rounded = value => Math.round(value * 100) / 100;
-const geometry = ({ x, y, scale, crop, edgePlacement }) => ({ x, y, scale, crop: crop ?? null, edgePlacement: edgePlacement ?? null });
+const geometry = ({ x, y, scale, crop, edgePlacement, textParts }) => ({ x, y, scale, crop: crop ?? null, edgePlacement: edgePlacement ?? null, textParts });
 const sourceKey = ({ crop, transparent, threshold, strokes, keepLayout }) => JSON.stringify([crop, transparent, threshold, strokes, keepLayout]);
 const sameGeometry = (left, right) => JSON.stringify(geometry(left)) === JSON.stringify(geometry(right));
 
@@ -58,7 +59,10 @@ export function imageEditor(series, work, item, commands, runtime) {
     visibleBox.hidden = !event.target.checked || !preview;
   } });
   const targetEdge = stamp ? select('端寄せの基準', 'targetEdge', { guide: '余白ガイド（内側10px）', frame: '提出枠の端' }, 'guide') : null;
-  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, guide, visibleBox);
+  const motionText = el('img', { class: 'image-motion-text', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const textBox = el('span', { class: 'text-part-box', 'aria-hidden': 'true', hidden: '' });
+  let selectedTextPart;
+  const plane = el('div', { class: 'image-gesture-plane image-checker' }, image, motionLayer, motionText, guide, visibleBox, textBox);
   const surface = el('div', { class: 'image-preview' }, plane);
   const caption = el('figcaption', {}, '枠の内側が提出画像です（' + (stamp ? 'スタンプ ' + spec.maxWidth + '×' + spec.maxHeight : '絵文字 ' + spec.width + '×' + spec.height) + 'px）。',
     stamp ? el('br') : null, stamp ? '点線は内側10pxの余白ガイドです。' : null);
@@ -77,6 +81,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   let measuredSource;
   let previewUrl;
   let motionUrl;
+  let motionTextUrl;
   let persistAssessment = false;
   const undoStack = [];
   const current = () => commands.getWork(work.id).designs.find(row => row.number === item.number);
@@ -85,12 +90,14 @@ export function imageEditor(series, work, item, commands, runtime) {
     undoStack.push(geometry(before));
     if (undoStack.length > 8) undoStack.shift();
   }
-  function change(patch, { remember = true, saveAssessment = true } = {}) {
+  function change(patch, { remember = true, saveAssessment = true, textStyle } = {}) {
     const before = settingsFor(current());
     const after = { ...before, ...patch };
     if (Object.keys(patch).every(key => JSON.stringify(before[key] ?? null) === JSON.stringify(after[key] ?? null))) return false;
     try {
-      commands.changeFrames(work.id, [item.number], () => patch, patch.threshold);
+      if (Object.keys(patch).length === 1 && Object.hasOwn(patch, 'textParts')) {
+        commands.changeTextParts(work.id, item.number, patch.textParts, textStyle);
+      } else commands.changeFrames(work.id, [item.number], () => patch, patch.threshold);
       if (remember) rememberGeometry(before, after);
       result.textContent = '調整を反映しました。画面上部で保存状態を確認できます。';
       updateAdjustmentControls();
@@ -100,6 +107,14 @@ export function imageEditor(series, work, item, commands, runtime) {
       void schedule();
       return true;
     } catch (error) { message(box, error); return false; }
+  }
+  function drawTextBox() {
+    const area = preview?.textBoxes?.find(box => box.id === selectedTextPart);
+    textBox.hidden = !area;
+    if (!area) return;
+    const { width, height } = preview.frame;
+    for (const [key, value] of Object.entries({ left: area.x / width, top: area.y / height,
+      width: area.width / width, height: area.height / height })) textBox.style[key] = value * 100 + '%';
   }
   const stopMotion = imageGesture(plane, image, motionLayer, art, work.type, () =>
     preview && { frame: preview.frame, sourceSize: preview.sourceSize, settings: settingsFor(current()) }, patch => change(patch, { saveAssessment: false }));
@@ -166,9 +181,10 @@ export function imageEditor(series, work, item, commands, runtime) {
       if (token !== sequence || !surface.isConnected) return;
       const newUrl = runtime.url(rendered.png);
       const newMotionUrl = runtime.url(rendered.motionImage);
+      const newTextUrl = rendered.motionText ? runtime.url(rendered.motionText) : null;
       try {
         // Decode before replacing the transient drag layer to avoid a return jump.
-        await Promise.all([newUrl, newMotionUrl].map(async url => {
+        await Promise.all([newUrl, newMotionUrl, newTextUrl].filter(Boolean).map(async url => {
           const loaded = new Image();
           loaded.src = url;
           await loaded.decode();
@@ -176,17 +192,24 @@ export function imageEditor(series, work, item, commands, runtime) {
       } catch (error) {
         runtime.release(newUrl);
         runtime.release(newMotionUrl);
+        if (newTextUrl) runtime.release(newTextUrl);
         throw error;
       }
       if (token !== sequence || !surface.isConnected) {
         runtime.release(newUrl);
         runtime.release(newMotionUrl);
+        if (newTextUrl) runtime.release(newTextUrl);
         return;
       }
       if (previewUrl) runtime.release(previewUrl);
       if (motionUrl) runtime.release(motionUrl);
       previewUrl = newUrl;
       motionUrl = newMotionUrl;
+      if (motionTextUrl) runtime.release(motionTextUrl);
+      motionTextUrl = newTextUrl;
+      motionText.hidden = !motionTextUrl;
+      if (motionTextUrl) motionText.src = motionTextUrl;
+      else motionText.removeAttribute('src');
       image.src = previewUrl;
       art.src = motionUrl;
       const { frame, crop } = rendered;
@@ -205,6 +228,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       visibleBox.hidden = !showBounds.checked || rendered.result.blank;
       stopMotion();
       preview = rendered;
+      drawTextBox();
       measuredSource = { key: sourceKey(settings), size: rendered.sourceSize };
       if (persistAssessment) {
         commands.saveImageResults(work.id, [{ number: item.number, result: rendered.result }]);
@@ -220,6 +244,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     } catch (error) {
       if (token !== sequence || !surface.isConnected) return;
       stopMotion();
+      textBox.hidden = true;
       edgeStatus.hidden = true;
       image.removeAttribute('src');
       checks.replaceChildren(judgment({ error: error.message }));
@@ -359,8 +384,8 @@ export function imageEditor(series, work, item, commands, runtime) {
     if (prior && change(prior, { remember: false })) undoStack.pop();
     updateAdjustmentControls();
   }
-  const undo = button('元に戻す', undoAdjustment);
-  const cropUndo = button('元に戻す', undoAdjustment);
+  const undo = button('元に戻す', () => { undoAdjustment(); lettering.refresh(); });
+  const cropUndo = button('元に戻す', () => { undoAdjustment(); lettering.refresh(); });
   function updateAdjustmentControls() {
     resetPosition.disabled = initialPosition(current());
     undo.disabled = cropUndo.disabled = !undoStack.length;
@@ -369,6 +394,17 @@ export function imageEditor(series, work, item, commands, runtime) {
   updateAdjustmentControls();
   controls();
   queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
+  const lettering = textEditor({
+    item, readParts: () => settingsFor(current()).textParts ?? [],
+    readPresets: () => commands.getSeries(series.id).textPresets ?? [],
+    readStyle: () => commands.getWork(work.id).lastTextStyle,
+    commit: (textParts, style) => change({ textParts }, { textStyle: style }),
+    savePresets: presets => commands.saveTextPresets(series.id, presets),
+    onSelection: id => { selectedTextPart = id; drawTextBox(); },
+    getBox: id => preview?.textBoxes?.find(box => box.id === id),
+    getStep: () => Number(step.querySelector('select').value),
+    dimensions: { width: spec.width ?? spec.maxWidth, height: spec.height ?? spec.maxHeight }
+  });
   const cropControls = el('details', {}, el('summary', {}, '原画の切り出し枠を調整'),
     note('絵の端が切れているときや、隣の絵が少し入ったときに、原画から使う範囲をここで微調整します。普段の位置や大きさは、上の「提出PNGの位置と大きさ」で調整できます。'),
     note('枠は原画の中で4pxずつ動かしたり、広げたり狭めたりできます。シートから大きく切り直すときは「元のシートから切り出し直す」を使います。'),
@@ -394,7 +430,7 @@ export function imageEditor(series, work, item, commands, runtime) {
           button(label + 'に寄せる', () => snap(edge)))),
         labeled('移動に使う絵の範囲を表示する（不透明度128以上）', showBounds),
         actions(resetPosition, undo), result, progress, box),
-      card(cropControls), numbers, checks, warningDetails),
+      lettering.element, card(cropControls), numbers, checks, warningDetails),
     actions(link('この画像を保存する', routes.lettering(work, item.number), 'button'), recrop ? button('元のシートから切り出し直す', recrop.open) : null,
       eraser ? button('不要な映り込みを消す', eraser.open) : null), recrop?.dialog, eraser?.dialog,
     el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),

@@ -1,3 +1,4 @@
+import { validateTextParts, validateTextPresets, validateRecentTextStyle } from './text-model.mjs';
 import {
   schemaVersion, specs, statuses, protagonists, referenceModes, referenceRoles, designFields,
   validateSettings, requireValue, uuid, now
@@ -21,6 +22,8 @@ export function validateManifest(data) {
       && Array.isArray(item.imageIds) && unique(item.imageIds) && record(item.characterDesign), 'シリーズまたは作品の管理情報が不正です。');
   }
   validateSettings(series.settings);
+  validateTextPresets(series.textPresets);
+  validateRecentTextStyle(work.lastTextStyle);
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');
   requireValue(typeof work.name === 'string' && work.name.trim() && specs[work.type].counts.includes(work.count), '作品セット名または個数が不正です。');
   requireValue(enumValue(statuses, work.status) && enumValue(protagonists, work.protagonist)
@@ -59,6 +62,7 @@ export function validateManifest(data) {
       && record(design.priorityDetail) && Array.isArray(design.history), '個別設計の欄または履歴が不正です。');
     requireValue(design.imageId === null || (byId.get(design.imageId)?.workId === work.id
       && byId.get(design.imageId).role === 'original'), '個別設計の画像参照が不正です。');
+    validateTextParts(design.imageProduction?.settings?.textParts);
     numbers.add(design.number);
     ids.add(design.id);
   }

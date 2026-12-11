@@ -1,3 +1,5 @@
+import { drawTextParts } from './text-render.mjs';
+import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { alphaBounds, cropBoundarySides, suggestedWhiteThreshold, foreground, cropWithin, sheetCrops, applyStrokes, placement, scanOutput } from './image-pixels.mjs';
 import { encodePNG } from './image-png.mjs';
 
@@ -25,18 +27,20 @@ async function readImage(blob, nativeDecode = false) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode, textFonts }, progress = () => {}) {
   progress('画像を読み込んでいます…');
+  const activeText = settings.textParts?.some(part => part.text);
+  const fontWarnings = activeText ? await installTextFonts(textFonts ?? await fetchTextFonts(settings.textParts)) : [];
   const image = await readImage(blob, nativeDecode);
   try {
     if (accessory && fromOutput) {
-      const base = await renderCell(image, type, settings);
+      const base = await renderCell(image, type, settings, undefined, false, 1, false, fontWarnings);
       const rendered = await readImage(base.png);
       try {
         return await renderCell(rendered, type, { scale: 1, x: 0, y: 0, transparent: false, threshold: 255 }, accessory);
       } finally { rendered.close?.(); }
     }
-    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive, outputScale, keepLayout), width: image.width, height: image.height };
+    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive, outputScale, keepLayout, fontWarnings), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
     const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -59,7 +63,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
   }
 }
 
-async function renderCell(image, type, settings, accessory, interactive = false, outputScale = 1, keepLayout = false) {
+async function renderCell(image, type, settings, accessory, interactive = false, outputScale = 1, keepLayout = false, fontWarnings = []) {
   const returned = settings.keepLayout || keepLayout;
   if (returned) {
     const [width, height] = type === 'sticker' ? [370, 320] : [180, 180];
@@ -115,6 +119,14 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   }
   draw.drawImage(source, box.x, box.y, box.w, box.h, frame.x, frame.y, frame.w, frame.h);
   draw.restore();
+  let textBoxes = [];
+  const activeText = settings.textParts?.some(part => part.text);
+  if (activeText) {
+    draw.save();
+    draw.scale(outputScale, outputScale);
+    textBoxes = drawTextParts(draw, settings.textParts);
+    draw.restore();
+  }
   const pixelsOut = draw.getImageData(0, 0, output.width, output.height);
   let scan = scanOutput(pixelsOut.data, output.width, output.height);
   const touchesFrame = scan.edge;
@@ -131,14 +143,17 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   if (outputScale === 4) {
     const png = await encodePNG(pixelsOut.data, output.width, output.height);
     source.width = source.height = output.width = output.height = 1;
-    return { png };
+    return { png, ...(fontWarnings.length ? { fontWarnings } : {}) };
   }
-  const blank = !bounds || bounds.count < Math.max(3, sw * sh * .0005) || scan.visible < 3;
+  const blank = scan.visible < 3 || (!textBoxes.length && (!bounds || bounds.count < Math.max(3, sw * sh * .0005)));
   const boundarySides = cropBoundarySides(pixels.data, sw, sh, settings);
   const boundary = boundarySides.length > 0;
   // For stamps the visible placement already stays inside the guide, even when transparent padding extends past the frame.
   const clipped = !frame.margin && (frame.x < -.01 || frame.y < -.01 || frame.x + frame.w > frame.width + .01 || frame.y + frame.h > frame.height + .01);
   const warnings = [
+    ...(fontWarnings.length ? ['読み込めなかったフォント（代替表示）: ' + [...new Set(fontWarnings)].join('、')] : []),
+    ...(textBoxes.some(box => box.x < 0 || box.y < 0 || box.x + box.width > frame.width || box.y + box.height > frame.height)
+      ? ['文字の一部が提出枠からはみ出しています。位置やサイズを調整してください。'] : []),
     ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
     ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。位置ずれや切れを確認してください。'] : []),
     ...(!blank && (clipped || touchesFrame || (frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出PNGの端に絵が触れています。'] : [])
@@ -153,7 +168,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   if (!blank && frame.margin) {
     const { x, y, w, h } = frame.visible;
     const nearest = Math.min(x, y, frame.width - x - w, frame.height - y - h);
-    if (nearest < frame.margin - 1e-7) {
+    if (nearest < frame.margin - 1e-7 || (activeText && margins && Math.min(...margins) < frame.margin)) {
       warnings.push('絵が10pxの余白ガイドを超えています。公式の推奨は10px以上の余白です。');
     } else if (nearest < frame.margin + 1e-7) {
       warnings.push('絵が10pxの余白ガイドに触れています。余白を増やすには内側へ動かしてください。');
@@ -162,7 +177,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const png = await encodePNG(pixelsOut.data, frame.width, frame.height);
   const hash = !blank && globalThis.crypto?.subtle
     ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixelsOut.data)), byte => byte.toString(16).padStart(2, '0')).join('') : null;
-  let motionImage;
+  let motionImage, motionText;
   if (interactive) {
     // Keep the uncut foreground available so a drag can bring clipped pixels back into view.
     const ratio = Math.min(1, 512 / Math.max(box.w, box.h));
@@ -171,8 +186,15 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     brush.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, motion.width, motion.height);
     motionImage = await encodePNG(brush.getImageData(0, 0, motion.width, motion.height).data, motion.width, motion.height);
     motion.width = motion.height = 1;
+    if (textBoxes.length) {
+      const layer = canvas(frame.width, frame.height);
+      const text = layer.getContext('2d', { willReadFrequently: true });
+      drawTextParts(text, settings.textParts);
+      motionText = await encodePNG(text.getImageData(0, 0, frame.width, frame.height).data, frame.width, frame.height);
+      layer.width = layer.height = 1;
+    }
   }
   // Release the large temporary canvas as soon as this cell is done.
   source.width = source.height = 1;
-  return { png, frame, crop, ...(motionImage ? { motionImage, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
+  return { png, frame, crop, ...(textBoxes.length ? { textBoxes, fontWarnings } : {}), ...(motionImage ? { motionImage, motionText, sourceSize } : {}), result: { format: 'PNG', color: 'RGB', dpi: 96, width: frame.width, height: frame.height, blank, margins, boundary, suggestedThreshold, edge: clipped || touchesFrame, transparent: scan.transparent > 0, hash, warnings } };
 }
