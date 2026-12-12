@@ -261,3 +261,69 @@ test('Phase 4の控えから相談・4言語取込・申請予定・提出用ZIP
   const zip = await download(page, '提出用ZIPを保存する');
   expect(Object.keys((await JSZip.loadAsync(zip.data)).files)).toEqual(['01.png','02.png','03.png','04.png','05.png','06.png','07.png','08.png','tab.png','main.png']);
 });
+
+test('提出画像の選択サムネイルは文字と絵を合成した提出枠を縮小する', async ({ studio: page }) => {
+  const { createTextPart } = await import('../site/js/text-model.mjs');
+  const zip = await JSZip.loadAsync(await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url)));
+  const manifest = JSON.parse(await zip.file('design.json').async('string'));
+  const first = manifest.work.designs[0];
+  const part = { ...createTextPart(undefined, 'ABC'), x: 200, y: 25, size: 46, color: '#FF0000' };
+  first.imageProduction = { ...first.imageProduction, settings: { ...first.imageProduction?.settings, textParts: [part] } };
+  zip.file('design.json', JSON.stringify(manifest));
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({
+    name: 'with-text.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' })
+  });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await submitRoute(page).click();
+  await openPanel(page, 'タブ画像を画像で選ぶ');
+  await openPanel(page, 'メイン画像を画像で選ぶ');
+  const thumbnails = page.getByAltText('001 の画像', { exact: true });
+  await expect(thumbnails).toHaveCount(3);
+  for (const thumbnail of await thumbnails.all()) await expect(thumbnail).toHaveJSProperty('naturalWidth', 64);
+  const noText = page.getByAltText('002 の画像', { exact: true }).first();
+  await expect(noText).toHaveJSProperty('naturalHeight', 55);
+  const { data } = await (async () => {
+    await check(page).click();
+    await expect(saveZIP(page)).toBeEnabled();
+    return download(page, '提出用ZIPを保存する');
+  })();
+  const output = await JSZip.loadAsync(data);
+  for (const [number, filename] of [['001', '01.png'], ['002', '02.png']]) {
+    const png = await output.file(filename).async('base64');
+    const comparison = await page.getByAltText(number + ' の画像', { exact: true }).first().evaluate(async (thumb, base64) => {
+      const submitted = new Image();
+      submitted.src = 'data:image/png;base64,' + base64;
+      await submitted.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = thumb.naturalWidth;
+      canvas.height = thumb.naturalHeight;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(submitted, 0, 0, canvas.width, canvas.height);
+      const expected = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(thumb, 0, 0);
+      const actual = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let totalDifference = 0;
+      const redPixels = { expected: 0, actual: 0 };
+      for (let i = 0; i < actual.length; i += 4) {
+        const a = actual[i + 3], e = expected[i + 3];
+        totalDifference += Math.abs(a - e);
+        for (let channel = 0; channel < 3; channel++) {
+          totalDifference += Math.abs(actual[i + channel] * a - expected[i + channel] * e) / 255;
+        }
+        if (e > 128 && expected[i] > 200 && expected[i + 1] < 50 && expected[i + 2] < 50) redPixels.expected++;
+        if (a > 128 && actual[i] > 200 && actual[i + 1] < 50 && actual[i + 2] < 50) redPixels.actual++;
+      }
+      return { meanDifference: totalDifference / actual.length, redPixels };
+    }, png);
+    expect(comparison.meanDifference, filename).toBeLessThan(2);
+    if (number === '001') {
+      expect(comparison.redPixels.expected).toBeGreaterThan(8);
+      expect(comparison.redPixels.actual).toBeGreaterThan(8);
+      expect(Math.abs(comparison.redPixels.expected - comparison.redPixels.actual)).toBeLessThan(10);
+    }
+  }
+});

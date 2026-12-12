@@ -1,17 +1,18 @@
 import { seriesFields, designFields, uuid } from './model.mjs';
-import { designLabels, designDocument, differences, parseSeriesPaste, hasDesign } from './design.mjs';
+import { designLabels, designDocument, differences, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, formFields, copyText } from './ui.mjs';
 
 const format = value => typeof value === 'boolean' ? (value ? 'オン' : 'オフ') : value || '（未入力）';
-function changeItem(change, labels) {
+function changeItem(change, labels, values) {
+  const display = value => format(values?.[change.key]?.[value] ?? value);
   return el('li', {}, el('strong', {}, labels[change.key] ?? change.key),
-    el('div', { class: 'diff-value' }, '変更前 — ' + format(change.from)),
-    el('div', { class: 'diff-value' }, '変更後 — ' + format(change.to)));
+    el('div', { class: 'diff-value' }, '変更前 — ' + display(change.from)),
+    el('div', { class: 'diff-value' }, '変更後 — ' + display(change.to)));
 }
-function choices(changes, group, labels, keeps) {
+function choices(changes, group, labels, keeps, values) {
   return el('ul', { class: 'stack' }, changes.map(change => {
-    const node = changeItem(change, labels);
+    const node = changeItem(change, labels, values);
     const key = group + ':' + change.key;
     const select = el('select', { onchange: event => {
       if (event.target.value === 'keep') keeps.add(key);
@@ -150,12 +151,23 @@ export function importView(work, commands, targetNumber) {
         }
         const keeps = new Set();
         if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
-        if (plan.setChanges.length) keeps.add('set:name');
+        if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
+        const namesDiffer = keeps.size > 0;
+        const updating = hasDesign(plan.work);
+        let keepingReferenceChanges = false;
+        for (const [group, changes] of [['series', plan.seriesChanges], ['set', plan.setChanges]]) {
+          for (const { key } of changes) {
+            if (updating && Object.hasOwn(referenceLabels, key)) {
+              keeps.add(group + ':' + key);
+              keepingReferenceChanges = true;
+            }
+          }
+        }
         const seriesChoices = plan.seriesChanges.length
           ? card(heading('シリーズの決めごとの差分'), note('ここで反映した決めごとはシリーズ全体に適用されます。'),
-            choices(plan.seriesChanges, 'series', seriesFields, keeps)) : null;
+            choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
         const setChoices = plan.setChanges.length
-          ? card(heading('作品セット名の差分'), choices(plan.setChanges, 'set', { name: '作品セット名' }, keeps)) : null;
+          ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
         const confirm = button('この内容で一括更新', async event => {
           const target = event.currentTarget;
           target.disabled = true;
@@ -175,7 +187,8 @@ export function importView(work, commands, targetNumber) {
         }, 'primary');
         preview.append(heading('取込確認'), note(plan.series.settings.name + ' › ' + plan.work.name + '・' + work.count + '個'),
           note(plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
-          (keeps.size ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null) ?? '',
+          (namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null) ?? '',
+          keepingReferenceChanges ? note('中心に描くものとお手本画像の設定は、初期選択では現在の内容を保持します。変更する項目は「反映する」を選んでください。') : null,
           seriesChoices ?? '', setChoices ?? '',
           ...plan.groups.map(group => el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'),
             group.changes.length ? choices(group.changes, group.number, designLabels, keeps) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),

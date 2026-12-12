@@ -244,7 +244,9 @@ for (const [kind, fixture, count] of [['絵文字', 'emoji-24.json', 24], ['ス�
     await page.getByRole('link', { name: '設計JSONを書き出す' }).click();
     const { filename, bytes } = await downloadBytes(page, '全番号の設計JSONをファイル保存');
     expect(filename).toContain('検証作品');
-    expect(JSON.parse(bytes)).toEqual(initial);
+    expect(JSON.parse(bytes)).toEqual({
+      ...initial, set: { ...initial.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' }
+    });
     await page.getByRole('link', { name: '作品セットに戻る' }).click();
     await importJSON(page, bytes.toString());
     await expect(main(page).getByText('001 の差分（0項目）')).toBeVisible();
@@ -483,4 +485,42 @@ referenceTest('作品とシリーズを最近の順に絞って表示し、作�
     const data = await repository(await openDatabase()).load();
     return data.images.length;
   })).toBe(0);
+});
+
+test('企画相談からお手本設定を取り込み、再取込では手動設定を保持できる', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async value => { window.clipboardValue = value; } }
+  }));
+  const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
+  Object.assign(data.series, { protagonist: 'motif', referenceRole: 'style', style: '鉛筆線' });
+  Object.assign(data.set, { protagonist: 'character', referenceMode: 'work', referenceRole: 'character' });
+  await page.goto('./');
+  await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await openPanel(page, 'ChatGPTで相談して決める');
+  await page.getByRole('button', { name: '相談文をコピーする', exact: true }).click();
+  expect(await page.evaluate(() => window.clipboardValue)).toContain('protagonist');
+  await page.getByLabel('相談の答えを貼り付ける').fill(JSON.stringify(data));
+  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await expect(main(page).getByRole('heading', { name: data.set.name, exact: true })).toBeVisible();
+  const workUrl = page.url();
+  const settings = '中心に描くもの・お手本画像（参照シート）';
+  await openPanel(page, settings);
+  await expect(page.getByLabel('作品セットで中心に描くもの')).toHaveValue('character');
+  await expect(page.getByLabel('使うお手本画像')).toHaveValue('work');
+  await expect(page.getByLabel('お手本画像でそろえるもの')).toHaveValue('character');
+  await page.getByRole('button', { name: 'お手本画像の相談文をコピーする' }).click();
+  expect(await page.evaluate(() => window.clipboardValue)).toContain('絵柄 — 鉛筆線');
+
+  await page.getByLabel('作品セットで中心に描くもの').selectOption('text');
+  await saved(page);
+  data.set.referenceMode = 'series';
+  await importJSON(page, JSON.stringify(data));
+  await expect(page.getByLabel('中心に描くものの反映方法')).toHaveValue('keep');
+  await page.getByLabel('使うお手本画像の反映方法').selectOption('apply');
+  await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+  await expect(page.getByText(/端末に保存しました。/)).toBeVisible();
+  await page.goto(workUrl);
+  await openPanel(page, settings);
+  await expect(page.getByLabel('作品セットで中心に描くもの')).toHaveValue('text');
+  await expect(page.getByLabel('使うお手本画像')).toHaveValue('series');
 });

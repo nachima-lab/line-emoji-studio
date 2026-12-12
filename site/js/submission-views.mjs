@@ -213,7 +213,7 @@ export function submissionView(series, work, commands, runtime) {
   const thumbs = new Map();
   const thumbnailProcessor = imageProcessor();
   function thumbnail(item) {
-    const img = el('img', { class: 'choice-thumbnail image-checker', alt: item.number + ' の画像' });
+    const img = el('img', { class: 'choice-thumbnail image-checker', alt: item.number + ' の画像', width: 64, height: work.type === 'sticker' ? 55 : 64 });
     if (!thumbs.has(item.number)) thumbs.set(item.number, []);
     thumbs.get(item.number).push(img);
     return img;
@@ -224,7 +224,8 @@ export function submissionView(series, work, commands, runtime) {
       const source = commands.getImage(item.imageId);
       if (!source?.original) continue;
       try {
-        const rendered = await thumbnailProcessor.run({ blob: source.original, type: work.type, settings: settingsFor(item), accessory: [64,64] });
+        const rendered = await thumbnailProcessor.run({ blob: source.original, type: work.type, settings: settingsFor(item), thumbnailSize: 64,
+          customFonts: commands.getFonts(series.id) });
         if (!settings.isConnected) return;
         const bytes = new Uint8Array(await rendered.png.arrayBuffer());
         const url = 'data:image/png;base64,' + btoa(String.fromCharCode(...bytes));

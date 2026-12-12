@@ -1,4 +1,4 @@
-import { designFields, seriesFields, now, requireValue } from './model.mjs';
+import { designFields, seriesFields, protagonists, referenceModes, referenceRoles, now, requireValue } from './model.mjs';
 
 export const designLabels = {
   phrase: '文言', motif: 'モチーフ', usageScene: '使用場面', composition: '構図',
@@ -8,6 +8,25 @@ export const designLabels = {
   complete: '設計完成', noText: '文字なし'
 };
 const seriesKeys = Object.keys(seriesFields);
+export const referenceLabels = {
+  protagonist: '中心に描くもの', referenceMode: '使うお手本画像', referenceRole: 'お手本画像でそろえるもの'
+};
+export const referenceValues = { protagonist: protagonists, referenceMode: referenceModes, referenceRole: referenceRoles };
+const seriesReferenceKeys = ['protagonist', 'referenceRole'];
+const workReferenceKeys = Object.keys(referenceValues);
+const referenceDefaults = { protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' };
+const referenceFields = (source, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
+
+function readReferenceFields(source, keys, label) {
+  const fields = referenceFields(source, keys);
+  for (const [key, value] of Object.entries(fields)) {
+    const options = referenceValues[key];
+    requireValue(typeof value === 'string' && Object.hasOwn(options, value),
+      label + '.' + key + '（' + referenceLabels[key] + '）は ' +
+      Object.entries(options).map(([id, name]) => id + '（' + name + '）').join('／') + ' から選んでください。');
+  }
+  return fields;
+}
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const textValue = value => value?.trim() ? value : '該当なし';
 export const hasDesign = work => work.designs.some(item =>
@@ -40,8 +59,9 @@ export function parseDesign(text, work) {
   const missing = ['series', 'set', 'emojis'].filter(key => !Object.hasOwn(data, key));
   requireValue(!missing.length, 'トップレベルに不足しています — ' + missing.join('、')
     + '。絵文字・スタンプとも配列キーは emojis です。');
-  const series = readFields(data.series, seriesKeys, 'series');
-  const set = readFields(data.set, ['name'], 'set');
+  const series = { ...readFields(data.series, seriesKeys, 'series'),
+    ...readReferenceFields(data.series, seriesReferenceKeys, 'series') };
+  const set = { ...readFields(data.set, ['name'], 'set'), ...readReferenceFields(data.set, workReferenceKeys, 'set') };
   requireValue(Number.isInteger(data.set.count), 'set.count に現在のセットの個数を数値で指定してください。');
   requireValue(data.set.count === work.count, '個数が一致しません。set.count は ' + data.set.count + '、現在のセットは ' + work.count + ' 個です。');
   requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
@@ -72,8 +92,8 @@ export function parseDesign(text, work) {
 export function designDocument(series, work, selected = null) {
   const fields = (source, keys) => Object.fromEntries(keys.map(key => [key, textValue(source[key])]));
   return {
-    series: fields(series.settings, seriesKeys),
-    set: { name: work.name, count: work.count },
+    series: { ...fields(series.settings, seriesKeys), ...referenceFields(series, seriesReferenceKeys) },
+    set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys) },
     emojis: work.designs.filter(item => !selected || selected.has(item.number))
       .map(item => ({ number: item.number, ...fields(item, designFields) }))
   };
@@ -106,8 +126,11 @@ export function previewDesign(text, series, work) {
   const byNumber = new Map(work.designs.map(item => [item.number, item]));
   return {
     series, work,
-    seriesChanges: differences(series.settings, incoming.series),
-    setChanges: differences(work, { name: incoming.set.name }),
+    seriesChanges: [
+      ...differences(series.settings, referenceFields(incoming.series, seriesKeys)),
+      ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
+    ],
+    setChanges: differences({ ...referenceDefaults, ...work }, { name: incoming.set.name, ...referenceFields(incoming.set, workReferenceKeys) }),
     groups: incoming.emojis.map(({ number, ...values }) => {
       const item = byNumber.get(number);
       const inferred = noTextFrom(values.text);
@@ -126,7 +149,8 @@ export function applyDesign(plan, keeps) {
   const seriesEdits = accepted(plan.seriesChanges, 'series');
   let series = plan.series;
   if (Object.keys(seriesEdits).length) {
-    series = { ...series, settings: { ...series.settings, ...seriesEdits }, updatedAt: now() };
+    series = { ...series, ...referenceFields(seriesEdits, seriesReferenceKeys),
+      settings: { ...series.settings, ...referenceFields(seriesEdits, seriesKeys) }, updatedAt: now() };
     if (Object.hasOwn(seriesEdits, 'name')) delete series.draftName;
   }
   const designs = plan.work.designs.map(item => {

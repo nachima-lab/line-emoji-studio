@@ -23,7 +23,10 @@ for (const [type, count] of [['emoji', 24], ['sticker', 8]]) {
     assert.deepEqual(updated.work.designs.map(item => item.id), work.designs.map(item => item.id));
     assert.ok(updated.work.designs.every(item => item.history[0].source === 'import' &&
       item.history[0].changes.some(change => change.key === 'phrase' && change.from === '')));
-    assert.deepEqual(designDocument(updated.series, updated.work), JSON.parse(text));
+    const legacy = JSON.parse(text);
+    assert.deepEqual(designDocument(updated.series, updated.work), {
+      ...legacy, set: { ...legacy.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' }
+    });
   });
 }
 
@@ -94,3 +97,31 @@ test('当時のPhase 0で実際に生成したv1 ZIPを読む', async () => {
 function hasEmptyDesigns(work) {
   return work.designs.every(item => item.phrase === '' && !item.complete);
 }
+
+test('新規企画の設定を反映し、再取込の保持選択と旧JSONに対応する', async () => {
+  const { newSeriesDesign } = await import('../site/js/design.mjs');
+  const legacy = JSON.parse(await input());
+  const data = structuredClone(legacy);
+  Object.assign(data.series, { protagonist: 'motif', referenceRole: 'style' });
+  Object.assign(data.set, { protagonist: 'character', referenceMode: 'work', referenceRole: 'character' });
+  const { series, work } = newSeriesDesign(JSON.stringify(data), 'sticker', createSeries, createWork);
+  assert.deepEqual(designDocument(series, work), data);
+  assert.equal(series.settings.protagonist, undefined);
+  assert.equal(series.schemaVersion, 1);
+  const old = applyDesign(previewDesign(JSON.stringify(legacy), series, work), new Set());
+  assert.equal(old.series, series);
+  assert.equal(old.work, work);
+  data.series.protagonist = 'text';
+  data.set.referenceMode = 'series';
+  data.set.protagonist = 'text';
+  const next = applyDesign(previewDesign(JSON.stringify(data), series, work),
+    new Set(['series:protagonist', 'set:protagonist']));
+  assert.equal(next.series.protagonist, 'motif');
+  assert.equal(next.work.protagonist, 'character');
+  assert.equal(next.work.referenceMode, 'series');
+  data.set.referenceRole = '自由文';
+  assert.throws(() => previewDesign(JSON.stringify(data), series, work), /set\.referenceRole.*画風参照型/);
+  const { exportBackup, duplicateBackup } = await import('../site/js/backup.mjs');
+  const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, next.series, next.work, [])));
+  assert.deepEqual(designDocument(restored.series[0], restored.works[0]), designDocument(next.series, next.work));
+});

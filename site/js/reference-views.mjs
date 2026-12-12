@@ -1,5 +1,6 @@
+import { referenceSheetPrompt } from './consultation.mjs';
 import { protagonists } from './model.mjs';
-import { el, button, labeled, select, note, heading, card, actions, errorBox, message } from './ui.mjs';
+import { el, button, labeled, select, note, heading, card, actions, errorBox, message, copyText } from './ui.mjs';
 
 const seriesRoles = { style: '画風をそろえる', character: 'キャラクターの見た目をそろえる' };
 const seriesProtagonists = { inherit: '未設定', ...Object.fromEntries(Object.entries(protagonists).filter(([key]) => key !== 'inherit')) };
@@ -73,6 +74,20 @@ export function referenceSettings(scope, row, commands, series) {
     }
   }
   display();
+  const copyResult = el('p', { role: 'status' });
+  const copyFallback = el('textarea', { readonly: '', rows: '6', 'aria-label': '手動コピー用のお手本画像の相談文' });
+  copyFallback.hidden = true;
+  const copy = button('お手本画像の相談文をコピーする', async () => {
+    const latestSeries = commands.getSeries(isSeries ? row.id : series.id);
+    const work = isSeries ? null : commands.getWork(row.id);
+    const prompt = referenceSheetPrompt(latestSeries, work);
+    copyFallback.hidden = await copyText(prompt, copyResult);
+    if (!copyFallback.hidden) {
+      copyFallback.value = prompt;
+      copyFallback.focus();
+      copyFallback.select();
+    }
+  });
   return card(heading(isSeries ? 'キャラクター・シリーズお手本画像' : '作品セットで中心に描くものとお手本画像'),
     isSeries ? labeled('キャラクター基本設計', character) : null,
     choice(isSeries ? 'シリーズで中心に描くもの' : '作品セットで中心に描くもの', 'protagonist',
@@ -80,5 +95,7 @@ export function referenceSettings(scope, row, commands, series) {
     isSeries ? null : choice('使うお手本画像', 'referenceMode', modes, '制作で参照する画像を作品セットごとに選びます。', 'none'),
     choice(isSeries ? 'お手本画像でそろえるもの' : 'お手本画像でそろえるもの', 'referenceRole', seriesRoles,
       '画風またはキャラクターの特徴をそろえるために使います。', 'style'),
-    heading(isSeries ? 'シリーズ共通のお手本画像' : 'セット専用のお手本画像'), image, viewer, result, box);
+    heading(isSeries ? 'シリーズ共通のお手本画像' : 'セット専用のお手本画像'),
+    note('相談文をコピーしてChatGPTに貼り、作った画像を端末に保存して、下の欄から登録します。'),
+    copy, copyResult, copyFallback, image, viewer, result, box);
 }

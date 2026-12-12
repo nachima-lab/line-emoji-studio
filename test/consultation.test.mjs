@@ -56,3 +56,18 @@ test('Phase 4の作品の状態・予定日・4言語・画像選択が従来形
   assert.equal(restored.publication.titles.zhHant, '測試貼圖');
   assert.equal(restored.submission.tab.number, '001');
 });
+
+test('企画相談は設定の選択肢を示し、お手本画像の相談文は現在値と未入力を区別する', async () => {
+  const { newSeriesPrompt, referenceSheetPrompt } = await import('../site/js/consultation.mjs');
+  const series = createSeries('emoji', { name: '相談用', style: '鉛筆線', color: '藍色' });
+  const work = createWork(series, { name: '試作', count: 24, protagonist: 'motif',
+    referenceMode: 'work', referenceRole: 'character' });
+  const start = newSeriesPrompt('emoji');
+  for (const word of ['文字が主役 text', '使わない none', 'セット専用 work', 'キャラクターの特徴 character']) assert.ok(start.includes(word), word);
+  assert.deepEqual(JSON.parse(start.slice(start.indexOf('{'))).set, {
+    name: '作品セット名', count: 24, protagonist: 'character', referenceMode: 'work', referenceRole: 'character'
+  });
+  const text = referenceSheetPrompt(series, work);
+  for (const word of ['絵柄 — 鉛筆線', '色 — 藍色', '線 — 未入力', '中心に描くもの — モチーフ主体',
+    'セット専用のみ', 'キャラクター固定型', '文字の見本', 'モチーフの見本', '構図そのものは描かない', '端末に保存']) assert.ok(text.includes(word), word);
+});

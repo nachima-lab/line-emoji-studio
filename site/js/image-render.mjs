@@ -29,7 +29,7 @@ async function readImage(blob, nativeDecode = false) {
   }
 }
 
-export async function processImage({ blob, type, settings, layout, accessory, fromOutput, interactive, outputScale, keepLayout, nativeDecode, textFonts, customFonts }, progress = () => {}) {
+export async function processImage({ blob, type, settings, layout, accessory, fromOutput, thumbnailSize, interactive, outputScale, keepLayout, nativeDecode, textFonts, customFonts }, progress = () => {}) {
   progress('画像を読み込んでいます…');
   const activeText = settings.textParts?.some(part => part.text);
   const fontWarnings = activeText ? await installTextFonts(textFonts ?? await fetchTextFonts(settings.textParts, customFonts)) : [];
@@ -46,7 +46,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
         return await renderCell(rendered, type, { scale: 1, x: 0, y: 0, transparent: false, threshold: 255 }, accessory);
       } finally { rendered.close?.(); }
     }
-    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive, outputScale, keepLayout, fontWarnings), width: image.width, height: image.height };
+    if (!layout) return { ...await renderCell(image, type, settings, accessory, interactive, outputScale, keepLayout, fontWarnings, thumbnailSize), width: image.width, height: image.height };
     const { cols, rows } = layout;
     if (image.width < cols || image.height < rows) throw new Error('配置に対して画像が小さすぎます。');
     const ratio = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -69,7 +69,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
   }
 }
 
-async function renderCell(image, type, settings, accessory, interactive = false, outputScale = 1, keepLayout = false, fontWarnings = []) {
+async function renderCell(image, type, settings, accessory, interactive = false, outputScale = 1, keepLayout = false, fontWarnings = [], thumbnailSize) {
   const returned = settings.keepLayout || keepLayout;
   if (returned) {
     const [width, height] = type === 'sticker' ? [370, 320] : [180, 180];
@@ -153,6 +153,16 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     draw.clearRect(width - outputScale, 0, outputScale, height);
     pixelsOut.data.set(draw.getImageData(0, 0, width, height).data);
     scan = scanOutput(pixelsOut.data, width, height);
+  }
+  if (thumbnailSize) {
+    const scale = thumbnailSize / Math.max(output.width, output.height);
+    const thumb = canvas(Math.round(output.width * scale), Math.round(output.height * scale));
+    const context = thumb.getContext('2d', { willReadFrequently: true });
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(output, 0, 0, thumb.width, thumb.height);
+    const png = await encodePNG(context.getImageData(0, 0, thumb.width, thumb.height).data, thumb.width, thumb.height);
+    source.width = source.height = output.width = output.height = thumb.width = thumb.height = 1;
+    return { png, ...(fontWarnings.length ? { fontWarnings } : {}) };
   }
   if (outputScale === 4) {
     const png = await encodePNG(pixelsOut.data, output.width, output.height);

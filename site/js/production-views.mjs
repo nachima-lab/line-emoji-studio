@@ -77,6 +77,11 @@ export function productionView(series, work, commands) {
   refresh();
   const counts = imageCounts(work);
   const incomplete = work.designs.filter(item => !item.complete).map(item => item.number);
+  const missingReferences = [
+    ['シリーズ共通', 'series', series.id, ['series', 'both']],
+    ['セット専用', 'works', work.id, ['work', 'both']]
+  ].filter(([, scope, id, modes]) => modes.includes(work.referenceMode) && !commands.referenceImage(scope, id))
+    .map(([label]) => label);
   return [title('画像制作'), note('設計 → 画像制作 → 画像確認 → 提出データ'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
     card(heading('今回作る画像'), note('設計が完成した未登録の番号を順に選び、通常は8セル単位で分けます。8〜16個ずつのシートが作りやすいです。'),
@@ -84,6 +89,9 @@ export function productionView(series, work, commands) {
       button('未登録の番号でバッチを組み直す', () => regroup()),
       button('今回の対象を1枚にまとめる', () => regroup(true)), result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
+    missingReferences.length ? card(note(missingReferences.join('・') + 'のお手本画像を使う設定ですが、画像はまだ登録されていません。'),
+      work.referenceMode !== 'work' ? link('シリーズのお手本画像欄へ', routes.detail(series)) : null,
+      work.referenceMode !== 'series' ? link('セット専用のお手本画像を登録する', routes.work(work) + '?guide') : null) : null,
     prompt,
     card(heading('生成した画像を取り込む'), note('複数の絵を1枚に並べた画像を、配置に沿って分けます。'),
       link('シート画像を分割して取り込む', routes.sheet(work), primary),
