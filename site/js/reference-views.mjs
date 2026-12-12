@@ -6,13 +6,14 @@ const seriesRoles = { style: '画風をそろえる', character: 'キャラク�
 const seriesProtagonists = { inherit: '未設定', ...Object.fromEntries(Object.entries(protagonists).filter(([key]) => key !== 'inherit')) };
 const workModes = { series: 'シリーズ共通を使う', work: 'セット専用を使う', none: '使わない' };
 
-export function referenceSettings(scope, row, commands, series) {
+export function referenceSettings(scope, row, commands, series, onChange = () => {}) {
   const isSeries = scope === 'series';
   const result = el('p', { role: 'status' });
   const box = errorBox();
   function update(key, value) {
     try {
       commands.editReferenceSettings(scope, row.id, key, value);
+      onChange();
       result.textContent = '設定の変更を受け付けました。';
       message(box);
     } catch (error) { message(box, error); }
@@ -93,8 +94,8 @@ export function referenceSettings(scope, row, commands, series) {
     choice(isSeries ? 'シリーズで中心に描くもの' : '作品セットで中心に描くもの', 'protagonist',
       isSeries ? seriesProtagonists : protagonists, '制作時に何を中心に描くかを指定します。' + inherited, 'inherit'),
     isSeries ? null : choice('使うお手本画像', 'referenceMode', modes, '制作で参照する画像を作品セットごとに選びます。', 'none'),
-    choice(isSeries ? 'お手本画像でそろえるもの' : 'お手本画像でそろえるもの', 'referenceRole', seriesRoles,
-      '画風またはキャラクターの特徴をそろえるために使います。', 'style'),
+    choice('お手本画像でそろえるもの', 'referenceRole', isSeries ? { '': '未設定', ...seriesRoles } : seriesRoles,
+      '画風またはキャラクターの特徴をそろえるために使います。', isSeries ? '' : 'style'),
     heading(isSeries ? 'シリーズ共通のお手本画像' : 'セット専用のお手本画像'),
     note('相談文をコピーしてChatGPTに貼り、作った画像を端末に保存して、下の欄から登録します。'),
     copy, copyResult, copyFallback, image, viewer, result, box);

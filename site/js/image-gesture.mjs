@@ -38,8 +38,8 @@ export function imageGesture(plane, image, layer, art, type, read, commit, enabl
 
   function shown(frame, active) {
     const scale = frame.scale / active.frame.scale;
-    art.style.transform = 'translate3d(' + (frame.x - active.frame.x) * active.ratio + 'px,'
-      + (frame.y - active.frame.y) * active.ratio + 'px,0) scale(' + scale + ')';
+    art.style.transform = 'translate3d(' + (frame.x - active.frame.x) * active.displayRatio + 'px,'
+      + (frame.y - active.frame.y) * active.displayRatio + 'px,0) scale(' + scale + ')';
     layer.style.clipPath = 'inset(' + frame.renderInset / frame.height * 100 + '% ' + frame.renderInset / frame.width * 100 + '%)';
     layer.hidden = false;
     image.style.visibility = 'hidden';
@@ -72,7 +72,8 @@ export function imageGesture(plane, image, layer, art, type, read, commit, enabl
     if (!gesture) {
       const state = read();
       if (!state || !art.complete || !art.naturalWidth) return;
-      gesture = { ...state, start: position(event), ratio: plane.getBoundingClientRect().width / state.frame.width };
+      const displayRatio = plane.getBoundingClientRect().width / state.frame.width;
+      gesture = { ...state, start: position(event), displayRatio, ratio: displayRatio * (state.frame.compositionScale ?? 1) };
     }
     // Freeze any drag already in progress before starting the pinch.
     const base = pointers.size ? { ...gesture.settings, ...calculate() } : null;

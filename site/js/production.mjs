@@ -41,6 +41,24 @@ export const initialPosition = item => {
   return scale === 1 && x === 0 && y === 0;
 };
 
+export const validCompositionScale = value => Number.isFinite(value) && value >= .2 && value <= 1;
+export const canShrinkImage = item => Boolean(item.imageId) && (item.imageReview ?? 'pending') === 'pending'
+  && initialPosition(item) && !settingsFor(item).edgePlacement && (settingsFor(item).compositionScale ?? 1) === 1;
+
+export const hasOutputEdge = result => Boolean(result?.edge
+  || result?.warnings?.includes('提出画像の端に絵が触れています。'));
+
+export function automaticShrink(type, result) {
+  if (!hasOutputEdge(result) || result.blank || !result.margins) return null;
+  const target = type === 'sticker' ? 10 : 2;
+  const limits = result.margins.map((margin, side) => {
+    const center = (side % 2 ? result.width : result.height) / 2;
+    return margin < target ? (center - target) / (center - margin) : 1;
+  });
+  // Round down and leave an extra step for antialiasing at the output edge.
+  return Math.max(.2, (Math.floor(100 * Math.min(...limits)) - 1) / 100);
+}
+
 export function imagePrompt(series, work, numbers, layout, corrections = false) {
   const role = work.protagonist === 'inherit' ? series.protagonist : work.protagonist;
   const reference = work.referenceMode === 'none' ? '参照シートは使用しません。'

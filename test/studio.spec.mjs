@@ -524,3 +524,53 @@ test('企画相談からお手本設定を取り込み、再取込では手動�
   await expect(page.getByLabel('作品セットで中心に描くもの')).toHaveValue('text');
   await expect(page.getByLabel('使うお手本画像')).toHaveValue('series');
 });
+
+test('表示テーマは端末に追従し、上書きと再読み込みでも下書きと位置が保たれる', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await addSeries(page);
+  const html = page.locator('html');
+  const theme = page.getByLabel('表示テーマ');
+  await expect(theme).toHaveValue('system');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await openPanel(page, '決めごとを開く');
+  const field = main(page).getByLabel('絵柄', { exact: true });
+  await field.fill('作業中の絵柄');
+  const before = await page.evaluate(() => scrollY);
+  expect(before).toBeGreaterThan(0);
+  await theme.selectOption('light');
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await expect(field).toHaveValue('作業中の絵柄');
+  expect(await page.evaluate(() => scrollY)).toBe(before);
+  await saved(page);
+  await page.reload();
+  await expect(theme).toHaveValue('light');
+  await theme.selectOption('dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(theme).toHaveValue('dark');
+  await theme.selectOption('system');
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+});
+
+test('シリーズのお手本画像の設定と開いている相談文は即座にそろう', async ({ page }) => {
+  await addSeries(page);
+  await openPanel(page, 'お手本画像を相談する');
+  await openPanel(page, '作ったお手本画像を登録する');
+  const role = page.getByRole('combobox', { name: 'お手本画像でそろえるもの', exact: true });
+  const preview = page.getByRole('textbox', { name: '相談文の全文', exact: true });
+  await expect(role).toHaveValue('');
+  await expect(role.locator('option:checked')).toHaveText('未設定');
+  await expect(preview).toHaveValue(/お手本画像でそろえるもの — 未入力/);
+  await role.selectOption('character');
+  await expect(preview).toHaveValue(/お手本画像でそろえるもの — キャラクター固定型/);
+  await saved(page);
+  await page.reload();
+  await openPanel(page, 'お手本画像を相談する');
+  await openPanel(page, '作ったお手本画像を登録する');
+  await expect(role).toHaveValue('character');
+  await role.selectOption('');
+  await expect(preview).toHaveValue(/お手本画像でそろえるもの — 未入力/);
+});

@@ -242,9 +242,12 @@ async function start() {
     },
     editReferenceSettings(scope, id, key, value) {
       const row = tables[scope].get(id);
-      const next = key === 'characterDesign' ? { ...row.characterDesign, text: value } : value;
-      if (key === 'characterDesign' ? row.characterDesign?.text === value : row[key] === value) return;
-      stage(scope, { ...row, [key]: next, updatedAt: now() });
+      const next = key === 'characterDesign' ? { ...row.characterDesign, text: value }
+        : scope === 'series' && key === 'referenceRole' && value === '' ? undefined : value;
+      if (key === 'characterDesign' ? row.characterDesign?.text === value : row[key] === next) return;
+      const revised = { ...row, [key]: next, updatedAt: now() };
+      if (next === undefined) delete revised[key];
+      stage(scope, revised);
     },
     referenceImage(scope, id) {
       const row = tables[scope].get(id);

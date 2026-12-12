@@ -113,8 +113,10 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     const w = box.w * scale, h = box.h * scale;
     Object.assign(frame, { width, height, margin: 0, x: (width - w) / 2, y: (height - h) / 2, w, h });
   }
-  const output = canvas(frame.width * outputScale, frame.height * outputScale);
-  const draw = output.getContext('2d', { willReadFrequently: true });
+  const compositionScale = accessory ? 1 : settings.compositionScale ?? 1;
+  if (compositionScale !== 1) frame.compositionScale = compositionScale;
+  let output = canvas(frame.width * outputScale, frame.height * outputScale);
+  let draw = output.getContext('2d', { willReadFrequently: true });
   draw.imageSmoothingQuality = 'high';
   function drawArtwork(ctx) {
     ctx.save();
@@ -140,6 +142,16 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     drawArtwork(context);
     textBase = new Blob([context.getImageData(0, 0, base.width, base.height).data]);
     base.width = base.height = 1;
+  }
+  if (compositionScale !== 1) {
+    const composition = output;
+    output = canvas(composition.width, composition.height);
+    draw = output.getContext('2d', { willReadFrequently: true });
+    draw.imageSmoothingQuality = 'high';
+    const inset = (1 - compositionScale) / 2;
+    draw.drawImage(composition, output.width * inset, output.height * inset,
+      output.width * compositionScale, output.height * compositionScale);
+    composition.width = composition.height = 1;
   }
   const pixelsOut = draw.getImageData(0, 0, output.width, output.height);
   let scan = scanOutput(pixelsOut.data, output.width, output.height);
@@ -180,7 +192,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
       ? ['文字の一部が提出枠からはみ出しています。位置やサイズを調整してください。'] : []),
     ...(blank ? [originalScan.visible ? '空白に近く、絵が見当たりません。' : '元の画像が全面透明です。'] : []),
     ...(!blank && boundary ? ['絵が切り出しの境界（' + boundarySides.join('・') + '）に触れています。絵が欠けていなければ、そのまま提出できます。'] : []),
-    ...(!blank && (clipped || touchesFrame || (frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出画像の端に絵が触れています。'] : [])
+    ...(!blank && (clipped || touchesFrame || (compositionScale === 1 && frame.margin && frame.renderInset === 0 && [frame.x - frame.travel.left, frame.travel.right - frame.x, frame.y - frame.travel.top, frame.travel.bottom - frame.y].some(distance => distance < 1e-7))) ? [clipped ? '提出枠から絵がはみ出しています。' : '提出画像の端に絵が触れています。'] : [])
   ];
   let left = frame.width, top = frame.height, right = -1, bottom = -1;
   for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
@@ -191,7 +203,9 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const margins = right < 0 ? null : [top, frame.width - 1 - right, frame.height - 1 - bottom, left];
   if (!blank && frame.margin) {
     const { x, y, w, h } = frame.visible;
-    const nearest = Math.min(x, y, frame.width - x - w, frame.height - y - h);
+    const nearest = compositionScale === 1
+      ? Math.min(x, y, frame.width - x - w, frame.height - y - h)
+      : Math.min(...margins);
     if (nearest < frame.margin - 1e-7) {
       warnings.push('絵が10pxの余白ガイドを超えています。公式の推奨は10px以上の余白です。');
     }

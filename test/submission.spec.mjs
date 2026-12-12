@@ -327,3 +327,27 @@ test('提出画像の選択サムネイルは文字と絵を合成した提出�
     }
   }
 });
+
+test('ダーク表示でも市松模様と提出ZIPが変わらない', async ({ studio: page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-13T12:00:00Z'));
+  await page.goto('./');
+  await page.getByLabel('表示テーマ').selectOption('light');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ')
+    .setInputFiles(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await submitRoute(page).click();
+  await check(page).click();
+  await expect(saveZIP(page)).toBeEnabled();
+  const before = await download(page, '提出用ZIPを保存する');
+  const checker = page.locator('.submission-accessory .image-checker').first();
+  const colors = node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).backgroundImage];
+  const light = await checker.evaluate(colors);
+  await page.getByLabel('表示テーマ').selectOption('dark');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  expect(await checker.evaluate(colors)).toEqual(light);
+  await expect(page.locator('h2.image-success')).toHaveText('全項目合格');
+  await check(page).click();
+  await expect(saveZIP(page)).toBeEnabled();
+  expect((await download(page, '提出用ZIPを保存する')).data).toEqual(before.data);
+});

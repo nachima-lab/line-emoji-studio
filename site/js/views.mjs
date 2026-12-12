@@ -164,6 +164,7 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
       message(box);
     }
     updated.textContent = '決めごとを更新しました。保存状態は画面上部で確認できます。';
+    refreshConsultations();
   }, commands);
   settings.append(note('入力した変更は端末内に自動保存されます。決めごとを変えても、すでに作った各番号の設計は自動では変わりません。'), fields, box, updated);
 
@@ -185,22 +186,34 @@ export function seriesDetail(series, rows, commands, confirmDelete) {
       try { await commands.removeSeries(series); } finally { event.target.disabled = false; }
     }, 'danger'), link('削除を取り消す', routes.detail(series)))) : null;
 
-  const consult = (kind, label, contents) => {
-    const prompt = el('div');
-    const panel = el('details', {}, el('summary', {}, label), prompt, contents);
-    panel.addEventListener('toggle', () => {
-      if (panel.open) prompt.replaceChildren(consultationBox(label, consultationPrompt(kind, commands.getSeries(series.id))));
-    });
-    return panel;
-  };
+  function consult(kind, label, contents) {
+    const holder = el('div');
+    const panel = el('details', {}, el('summary', {}, label), holder, contents);
+    function refresh() {
+      if (!panel.open) return;
+      const value = consultationPrompt(kind, commands.getSeries(series.id));
+      const field = holder.querySelector('textarea');
+      if (field) field.value = value;
+      else holder.append(consultationBox(label, value));
+    }
+    panel.addEventListener('toggle', refresh);
+    return { panel, refresh };
+  }
+  const designConsult = consult('design', 'ChatGPTで相談する', paste);
+  const referenceConsult = consult('reference', 'お手本画像を相談する', note('画像を作ったら、下の登録欄を開きます。'));
+  function refreshConsultations() {
+    designConsult.refresh();
+    referenceConsult.refresh();
+  }
+  fields.addEventListener('input', refreshConsultations);
   const finished = rows.reduce((sum, row) => sum + row.designs.filter(item => item.complete).length, 0);
   return [pageTitle, note(kinds[series.type] + '・作品セット ' + rows.length + '件・設計済み ' + finished + '個'), deletion,
     heading('作品セット一覧'), note('作品セットはLINEの販売ページ1つ分のまとまりです。'),
     note(rows.length ? '作品セットを開いて制作を続けられます。' : 'ChatGPTで相談するか、作品セットを作って始めます。'),
     workList(rows, '作品セットはまだありません。', true),
-    consult('design', 'ChatGPTで相談する', paste),
-    consult('reference', 'お手本画像を相談する', note('画像を作ったら、下の登録欄を開きます。')),
-    el('details', {}, el('summary', {}, '作ったお手本画像を登録する'), referenceSettings('series', series, commands)),
+    designConsult.panel, referenceConsult.panel,
+    el('details', {}, el('summary', {}, '作ったお手本画像を登録する'),
+      referenceSettings('series', series, commands, undefined, refreshConsultations)),
     el('details', { id: 'create-work' }, el('summary', {}, '作品セットを作る'), form),
     decisionDetails(settings),
     confirmDelete ? null : link('シリーズの削除を確認する', routes.detail(series) + '?delete', 'danger')];

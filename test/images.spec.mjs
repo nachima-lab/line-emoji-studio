@@ -1330,3 +1330,97 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   await page.getByRole('button', { name: /^1 フォント追加/ }).click();
   await expect(font.locator('option').filter({ hasText: '変更した書体名' })).toHaveCount(1);
 });
+
+imageTest('一括縮小は未確認・未調整だけに適用し、文字と絵をまとめて縮小できる', async ({ profile: { page } }) => {
+  const zip = await JSZip.loadAsync(await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url)));
+  const manifest = JSON.parse(await zip.file('design.json').async('string'));
+  const [first, ok, adjusted, fixed] = manifest.work.designs;
+  for (const row of [first, ok, adjusted]) {
+    row.imageProduction.settings.textParts = [
+      { ...createTextPart(undefined, 'ABC'), x: 339, y: 33, size: 48, color: '#FF0000' }
+    ];
+  }
+  first.imageReview = adjusted.imageReview = fixed.imageReview = 'pending';
+  adjusted.imageProduction.settings.scale = 1.05;
+  zip.file('design.json', JSON.stringify(manifest));
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles({
+    name: 'shrink.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' })
+  });
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  await page.getByRole('link', { name: '画像確認・完成イメージを見る' }).click();
+  await expect(page.getByText('8件の判定が完了しました。')).toBeVisible();
+  const edge = '提出画像の端に絵が触れています。';
+  await expect(numberCard(page, '001').getByText(edge, { exact: true })).toBeVisible();
+  const open = page.getByRole('button', { name: '未確認の画像を一括縮小する' });
+  const dialog = page.getByRole('dialog', { name: '一括縮小のプレビュー' });
+  const confirm = dialog.getByRole('button', { name: 'プレビューの内容で一括縮小する' });
+  const thumb = page.getByAltText('001 の提出画像', { exact: true });
+  const initial = await thumb.getAttribute('src');
+  await open.click();
+  await expect(dialog.getByText('1件に縮小を適用できます。')).toBeVisible();
+  await expect(dialog.getByText('確認状態が未確認ではないため対象外').first()).toBeVisible();
+  await expect(dialog.getByText('調整済み・対象外')).toBeVisible();
+  const layout = await dialog.getByAltText('001 の一括縮小プレビュー').evaluate(async (img, original) => {
+    await img.decode();
+    const before = new Image();
+    before.src = original;
+    await before.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const context = canvas.getContext('2d');
+    function bounds(source) {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0);
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const bounds = [[Infinity, -Infinity], [Infinity, -Infinity]];
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 180) continue;
+        const x = i / 4 % canvas.width;
+        const range = bounds[data[i] > 200 && data[i + 1] < 40 && data[i + 2] < 40 ? 0 : 1];
+        range[0] = Math.min(range[0], x);
+        range[1] = Math.max(range[1], x);
+      }
+      return bounds;
+    }
+    return { before: bounds(before), after: bounds(img), width: canvas.width };
+  }, initial);
+  const center = layout.width / 2;
+  const [firstRatio, secondRatio] = layout.after.map(([, right], i) =>
+    (right - center) / (layout.before[i][1] - center));
+  expect(firstRatio).toBeGreaterThan(.8);
+  expect(firstRatio).toBeLessThan(.99);
+  expect(Math.abs(firstRatio - secondRatio)).toBeLessThan(.035);
+  await dialog.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(thumb).toHaveAttribute('src', initial);
+  await open.click();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByText('1件を縮小しました。縮小した画像に端の警告はありません。')).toBeVisible();
+  await expect(numberCard(page, '001').getByText(edge, { exact: true })).toHaveCount(0);
+
+  await open.click();
+  await dialog.getByLabel('縮小の方法').selectOption('fixed');
+  await dialog.getByLabel('縮小後の大きさ（%）').fill('95');
+  await dialog.getByRole('button', { name: '縮小後をプレビューする' }).click();
+  await expect(dialog.getByText('1件に縮小を適用できます。')).toBeVisible();
+  await confirm.click();
+  await expect(page.getByText('1件を縮小しました。縮小した画像に端の警告はありません。')).toBeVisible();
+  await saved(page);
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  await openPanel(page, '控えの保存');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'バックアップZIPを書き出す' }).click();
+  const archive = await JSZip.loadAsync(await readFile(await (await download).path()));
+  const updated = JSON.parse(await archive.file('design.json').async('string'));
+  expect(updated.schemaVersion).toBe(1);
+  const frames = updated.work.designs.slice(0, 4).map(row => row.imageProduction.settings);
+  expect(frames[0].compositionScale).toBeLessThan(1);
+  expect(frames[0].textParts).toEqual(first.imageProduction.settings.textParts);
+  expect(frames[1].compositionScale).toBeUndefined();
+  expect(frames[2].compositionScale).toBeUndefined();
+  expect(frames[2].scale).toBe(1.05);
+  expect(frames[3].compositionScale).toBe(.95);
+});

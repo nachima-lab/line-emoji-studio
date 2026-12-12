@@ -1,3 +1,4 @@
+import { validCompositionScale } from './production.mjs';
 import { customFontId, formats, fontPath, checkFontBytes } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
 import {
@@ -71,6 +72,8 @@ export function validateManifest(data) {
     requireValue(design.imageId === null || (byId.get(design.imageId)?.workId === work.id
       && byId.get(design.imageId).role === 'original'), '個別設計の画像参照が不正です。');
     validateTextParts(design.imageProduction?.settings?.textParts);
+    const compositionScale = design.imageProduction?.settings?.compositionScale;
+    requireValue(compositionScale === undefined || validCompositionScale(compositionScale), '画像全体の縮小率が不正です。');
     numbers.add(design.number);
     ids.add(design.id);
   }

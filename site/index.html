@@ -9,12 +9,24 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
   <link rel="manifest" href="./manifest.webmanifest">
+  <script src="./js/theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./vendor/jszip.min.js"></script>
   <script type="module" src="./js/app.mjs"></script>
 </head>
 <body>
-  <header class="masthead"><div class="wrap bar"><a class="brand" href="#/">LINE制作室</a><a href="#/settings">設定</a></div></header>
+  <header class="masthead"><div class="wrap bar">
+    <a class="brand" href="#/">LINE制作室</a>
+    <div class="header-controls">
+      <select id="display-theme" aria-label="表示テーマ">
+        <option value="system">端末に合わせる</option>
+        <option value="light">ライト</option>
+        <option value="dark">ダーク</option>
+      </select>
+      <a href="#/settings">設定</a>
+    </div>
+    <p id="theme-status" class="error" role="status"></p>
+  </div></header>
   <div class="wrap"><nav id="breadcrumbs" aria-label="パンくず"></nav>
     <aside id="save-status" class="save-status" aria-label="端末内の保存状態">
       <span id="save-text" role="status">端末の保存データを確認中</span>

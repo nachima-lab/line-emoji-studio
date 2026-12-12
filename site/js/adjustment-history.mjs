@@ -1,4 +1,4 @@
-const keys = ['x', 'y', 'scale', 'edgePlacement', 'textParts'];
+const keys = ['x', 'y', 'scale', 'compositionScale', 'edgePlacement', 'textParts'];
 
 export function adjustmentHistory(limit = 10) {
   const past = [], future = [];

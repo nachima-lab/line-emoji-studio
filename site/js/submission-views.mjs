@@ -39,7 +39,7 @@ export function submissionView(series, work, commands, runtime) {
   const size = select('表示サイズ', 'pngSize', { real: '実寸', small: '縮小' }, 'real');
   size.addEventListener('change', event => detailImage.classList.toggle('image-small', event.target.value === 'small'));
   const previewDialog = el('dialog', { class: 'submission-preview-dialog', 'aria-labelledby': detailTitle.id },
-    detailTitle, surface, actions(size, background, button('画像を閉じる', () => previewDialog.close())));
+    detailTitle, surface, note('プレビュー背景は提出画像には入りません。'), actions(size, background, button('画像を閉じる', () => previewDialog.close())));
   const previewUrls = new Set();
   const recommendationUrls = new Set();
   const recommendationPreview = el('div', { class: 'image-grid' });
@@ -85,7 +85,8 @@ export function submissionView(series, work, commands, runtime) {
       };
       const near = fresh ? report.images.filter(row => row.metrics?.bytes >= .9 * limits.png && row.metrics.bytes <= limits.png) : [];
       const zipNear = fresh && report.zipBytes >= .9 * limits[observed.type] && report.zipBytes <= limits[observed.type];
-      reportArea.append(heading(fresh ? (failed.length ? '不合格 ' + failed.length + '件' : '全項目合格') : '前回の結果'),
+      reportArea.append(el('h2', { class: fresh ? failed.length ? 'error' : 'image-success' : 'muted' },
+        fresh ? (failed.length ? '不合格 ' + failed.length + '件' : '全項目合格') : '前回の結果'),
         ...attention.map(check => {
           const [help, href] = guidance[check.label] ?? ['画像を確認して調整するか、差し替えてください。', routes.review(work)];
           const text = check.reasons.join(' ');
@@ -95,7 +96,7 @@ export function submissionView(series, work, commands, runtime) {
           const partial = measuresImages && report.images.filter(row => row.metrics).length < observed.count + (observed.type === 'sticker' ? 2 : 1);
           const related = report.images.filter(row => partial || (row.number && numbers.has(row.number)) || text.includes(row.name)
             || (check.label === 'タブ画像' && row.name === 'tab.png') || (check.label === 'メイン画像' && row.name === 'main.png'));
-          return el('details', { open: '' }, el('summary', {}, (check.advisory ? '注意' : '直すところ') + ' — ' + check.label),
+          return el('details', { open: '' }, el('summary', { class: check.advisory ? 'image-warning' : 'error' }, (check.advisory ? '注意' : '直すところ') + ' — ' + check.label),
             ...check.reasons.map(value => note(value.replace(/(\d+)超過/g, '半角換算であと$1文字分減らしてください'))), note(help),
             actions(href ? link('直す画面を開く', href) : button('画像を選ぶ欄を開く', () => {
               choicesPanel.open = true;

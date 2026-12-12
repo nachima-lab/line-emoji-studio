@@ -47,8 +47,10 @@ export function textPreview(plane, canvas, { enabled, read, selection, select, m
   }
   function point(event, frame) {
     const rect = plane.getBoundingClientRect();
-    return { x: (event.clientX - rect.left) * frame.width / rect.width,
-      y: (event.clientY - rect.top) * frame.height / rect.height };
+    const scale = frame.compositionScale ?? 1;
+    const offset = (1 - scale) / 2;
+    return { x: ((event.clientX - rect.left) / rect.width - offset) * frame.width / scale,
+      y: ((event.clientY - rect.top) / rect.height - offset) * frame.height / scale };
   }
   function position(event, active) {
     const end = point(event, active.frame);

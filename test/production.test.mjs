@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
 import JSZip from 'jszip';
 import { createSeries, createWork } from '../site/js/model.mjs';
-import { batchFor, imagePrompt, numberFromFile, registerImageRows, reviseFrame, reviewImage, defaultFrame } from '../site/js/production.mjs';
+import { batchFor, imagePrompt, numberFromFile, registerImageRows, reviseFrame, reviewImage, defaultFrame, automaticShrink, canShrinkImage } from '../site/js/production.mjs';
 import { foreground, placement, sheetCell } from '../site/js/image-pixels.mjs';
 import { encodePNG } from '../site/js/image-png.mjs';
 import { exportBackup, inspectBackup, duplicateBackup } from '../site/js/backup.mjs';
@@ -150,4 +150,25 @@ test('ドラッグの座標換算は縮小表示と倍率に対応し、スタ�
   const edgeFrame = placement('sticker', dimensions, { ...old, ...edge });
   assert.deepEqual(movePosition('sticker', edgeFrame, edge, 16, 0), edge);
   assert.deepEqual(movePosition('sticker', edgeFrame, edge, -4, 0), { edgePlacement: true, x: 172.4, y: 0 });
+});
+
+test('一括縮小は余白から倍率を計算し、縮小設定は旧形式のバックアップに任意項目として保存する', async () => {
+  const old = new Blob([await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url))]);
+  const { series, work, images } = await inspectBackup(JSZip, old);
+  const item = { ...work.designs[0], imageReview: 'pending' };
+  assert.equal(item.imageProduction.settings.compositionScale, undefined);
+  assert.equal(canShrinkImage(item), true);
+  assert.equal(canShrinkImage({ ...item, imageReview: 'ok' }), false);
+  assert.equal(canShrinkImage(reviseFrame(item, { x: 4 })), false);
+  assert.equal(automaticShrink('sticker', { edge: true, width: 370, height: 320, margins: [7, 0, 9, 5] }), .93);
+  assert.equal(automaticShrink('emoji', { edge: false, width: 180, height: 180, margins: [4, 4, 4, 4] }), null);
+  work.designs[0] = reviseFrame(item, { compositionScale: .93 });
+  assert.equal(canShrinkImage(work.designs[0]), false);
+  const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images)));
+  assert.equal(restored.works[0].schemaVersion, 1);
+  assert.equal(restored.works[0].designs[0].imageProduction.settings.compositionScale, .93);
+  work.designs[0].imageProduction.settings.compositionScale = 1.1;
+  await assert.rejects(async () => {
+    await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images));
+  }, /画像全体の縮小率が不正/);
 });
