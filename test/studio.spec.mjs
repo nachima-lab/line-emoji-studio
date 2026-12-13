@@ -245,7 +245,7 @@ for (const [kind, fixture, count] of [['絵文字', 'emoji-24.json', 24], ['ス�
     const { filename, bytes } = await downloadBytes(page, '全番号の設計JSONをファイル保存');
     expect(filename).toContain('検証作品');
     expect(JSON.parse(bytes)).toEqual({
-      ...initial, set: { ...initial.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' }
+      ...initial, set: { ...initial.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'inherit' }
     });
     await page.getByRole('link', { name: '作品セットに戻る' }).click();
     await importJSON(page, bytes.toString());
@@ -346,7 +346,7 @@ const referenceTest = test.extend({
     }
   }
 });
-referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像のZIP互換', async ({ page }) => {
+referenceTest('シリーズ貼り付け・参照画像CRUD・設定と画像のZIP互換', async ({ page }) => {
   await page.goto('./');
   await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
   await expect(page.getByLabel('相談の答えを貼り付ける')).toBeVisible();
@@ -365,25 +365,26 @@ referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像�
   const seriesUrl = page.url();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN47mPzHwAF/AJviMASPQAAAABJRU5ErkJggg==', 'base64');
   const file = name => ({ name, mimeType: 'image/png', buffer: png });
-  await openPanel(page, '作ったお手本画像を登録する');
+  await openPanel(page, 'シリーズ共通参照画像を登録する');
   await page.getByLabel('キャラクター基本設計').fill('小さな鳥\n赤い羽');
   await page.getByLabel('シリーズで中心に描くもの').selectOption('character');
-  await page.getByRole('combobox', { name: 'お手本画像でそろえるもの', exact: true }).first().selectOption('character');
+  await page.getByRole('combobox', { name: '参照画像でそろえるもの', exact: true }).first().selectOption('character');
   await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('series.png'));
-  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
-  await page.getByRole('button', { name: 'お手本画像を拡大する' }).click();
+  await expect(main(page).getByText('参照画像を保存しました。')).toBeVisible();
+  await page.getByRole('button', { name: '参照画像を拡大する' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: '拡大表示を閉じる' }).click();
   await page.getByLabel('差し替える画像を選ぶ').setInputFiles(file('series-replacement.png'));
-  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
+  await expect(main(page).getByText('参照画像を保存しました。')).toBeVisible();
   await addWork(page);
   const workUrl = page.url();
-  await openPanel(page, '中心に描くもの・お手本画像（参照シート）');
+  await openPanel(page, '中心に描くもの・参照画像（このセットの設定）');
   await page.getByLabel('作品セットで中心に描くもの').selectOption('text');
-  await page.getByLabel('使うお手本画像').selectOption('work');
-  await page.getByLabel('お手本画像でそろえるもの').selectOption('character');
+  await page.getByLabel('使用する参照画像').selectOption('work');
+  await expect(page.getByText('セット専用参照画像は未登録です。シリーズ共通には画像が登録されています。')).toBeVisible();
+  await page.getByLabel('参照画像でそろえるもの').selectOption('character');
   await page.getByLabel('登録する画像を選ぶ').setInputFiles(file('work.png'));
-  await expect(main(page).getByText('お手本画像を保存しました。')).toBeVisible();
+  await expect(main(page).getByText('参照画像を保存しました。')).toBeVisible();
   const { bytes } = await downloadBytes(page, 'バックアップZIPを書き出す');
   const zip = await JSZip.loadAsync(bytes);
   const manifest = JSON.parse(await zip.file('design.json').async('string'));
@@ -398,10 +399,10 @@ referenceTest('シリーズ貼り付け・参照シートCRUD・設定と画像�
   for (const image of manifest.images) expect(await zip.file(image.originalFile).async('nodebuffer')).toEqual(png);
   for (const url of [workUrl, seriesUrl]) {
     await page.goto(url);
-    await openPanel(page, url === workUrl ? '中心に描くもの・お手本画像（参照シート）' : '作ったお手本画像を登録する');
-    await page.getByRole('button', { name: 'お手本画像の削除を確認する' }).click();
-    await page.getByRole('button', { name: 'お手本画像を削除する', exact: true }).click();
-    await expect(main(page).getByText('お手本画像を削除しました。')).toBeVisible();
+    await openPanel(page, url === workUrl ? '中心に描くもの・参照画像（このセットの設定）' : 'シリーズ共通参照画像を登録する');
+    await page.getByRole('button', { name: '参照画像の削除を確認する' }).click();
+    await page.getByRole('button', { name: '参照画像を削除する', exact: true }).click();
+    await expect(main(page).getByText('参照画像を削除しました。')).toBeVisible();
     await expect(page.getByLabel('登録する画像を選ぶ')).toBeVisible();
   }
 });
@@ -503,12 +504,12 @@ test('企画相談からお手本設定を取り込み、再取込では手動�
   await page.getByRole('button', { name: 'シリーズを作成する' }).click();
   await expect(main(page).getByRole('heading', { name: data.set.name, exact: true })).toBeVisible();
   const workUrl = page.url();
-  const settings = '中心に描くもの・お手本画像（参照シート）';
+  const settings = '中心に描くもの・参照画像（このセットの設定）';
   await openPanel(page, settings);
   await expect(page.getByLabel('作品セットで中心に描くもの')).toHaveValue('character');
-  await expect(page.getByLabel('使うお手本画像')).toHaveValue('work');
-  await expect(page.getByLabel('お手本画像でそろえるもの')).toHaveValue('character');
-  await page.getByRole('button', { name: 'お手本画像の相談文をコピーする' }).click();
+  await expect(page.getByLabel('使用する参照画像')).toHaveValue('work');
+  await expect(page.getByLabel('参照画像でそろえるもの')).toHaveValue('character');
+  await page.getByRole('button', { name: '参照画像の相談文をコピーする' }).click();
   expect(await page.evaluate(() => window.clipboardValue)).toContain('絵柄 — 鉛筆線');
 
   await page.getByLabel('作品セットで中心に描くもの').selectOption('text');
@@ -516,13 +517,13 @@ test('企画相談からお手本設定を取り込み、再取込では手動�
   data.set.referenceMode = 'series';
   await importJSON(page, JSON.stringify(data));
   await expect(page.getByLabel('中心に描くものの反映方法')).toHaveValue('keep');
-  await page.getByLabel('使うお手本画像の反映方法').selectOption('apply');
+  await page.getByLabel('使用する参照画像の反映方法').selectOption('apply');
   await page.getByRole('button', { name: 'この内容で一括更新' }).click();
   await expect(page.getByText(/端末に保存しました。/)).toBeVisible();
   await page.goto(workUrl);
   await openPanel(page, settings);
   await expect(page.getByLabel('作品セットで中心に描くもの')).toHaveValue('text');
-  await expect(page.getByLabel('使うお手本画像')).toHaveValue('series');
+  await expect(page.getByLabel('使用する参照画像')).toHaveValue('series');
 });
 
 test('表示テーマは端末に追従し、上書きと再読み込みでも下書きと位置が保たれる', async ({ page }) => {
@@ -555,22 +556,84 @@ test('表示テーマは端末に追従し、上書きと再読み込みでも�
   await expect(html).toHaveAttribute('data-theme', 'dark');
 });
 
-test('シリーズのお手本画像の設定と開いている相談文は即座にそろう', async ({ page }) => {
+test('シリーズの参照画像の設定と開いている相談文は即座にそろう', async ({ page }) => {
   await addSeries(page);
-  await openPanel(page, 'お手本画像を相談する');
-  await openPanel(page, '作ったお手本画像を登録する');
-  const role = page.getByRole('combobox', { name: 'お手本画像でそろえるもの', exact: true });
+  await openPanel(page, '参照画像を相談する');
+  await openPanel(page, 'シリーズ共通参照画像を登録する');
+  const role = page.getByRole('combobox', { name: '参照画像でそろえるもの', exact: true });
   const preview = page.getByRole('textbox', { name: '相談文の全文', exact: true });
   await expect(role).toHaveValue('');
   await expect(role.locator('option:checked')).toHaveText('未設定');
-  await expect(preview).toHaveValue(/お手本画像でそろえるもの — 未入力/);
+  await expect(preview).toHaveValue(/参照画像でそろえるもの — 未入力/);
   await role.selectOption('character');
-  await expect(preview).toHaveValue(/お手本画像でそろえるもの — キャラクター固定型/);
+  await expect(preview).toHaveValue(/参照画像でそろえるもの — キャラクターの見た目をそろえる/);
   await saved(page);
   await page.reload();
-  await openPanel(page, 'お手本画像を相談する');
-  await openPanel(page, '作ったお手本画像を登録する');
+  await openPanel(page, '参照画像を相談する');
+  await openPanel(page, 'シリーズ共通参照画像を登録する');
   await expect(role).toHaveValue('character');
   await role.selectOption('');
-  await expect(preview).toHaveValue(/お手本画像でそろえるもの — 未入力/);
+  await expect(preview).toHaveValue(/参照画像でそろえるもの — 未入力/);
+});
+
+referenceTest('参照画像の警告から登録先へ直接移動し、片方・両方・未使用を切り替えられる', async ({ page }) => {
+  await addSeries(page, 'スタンプ');
+  const seriesUrl = page.url();
+  await addWork(page);
+  const workUrl = page.url();
+  const summary = '中心に描くもの・参照画像（このセットの設定）';
+  const mode = page.getByRole('combobox', { name: '使用する参照画像', exact: true });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN47mPzHwAF/AJviMASPQAAAABJRU5ErkJggg==', 'base64');
+  const upload = async name => {
+    await page.locator('#reference-registration input[type=file]').setInputFiles({ name, mimeType: 'image/png', buffer: png });
+    await expect(page.getByText('参照画像を保存しました。')).toBeVisible();
+  };
+  await openPanel(page, summary);
+  await mode.selectOption('series');
+  await saved(page);
+  await upload('work.png');
+  await page.getByRole('link', { name: '画像制作・画像を取り込む' }).click();
+  await expect(page.getByText('シリーズ共通参照画像は未登録です。セット専用には画像が登録されています。')).toBeVisible();
+  await page.getByRole('link', { name: 'シリーズの参照画像欄へ' }).click();
+  await expect(page).toHaveURL(seriesUrl + '?reference');
+  await expect(page.locator('#reference-registration h2')).toBeInViewport();
+  await expect(page.locator('#reference-registration h2')).toHaveText('シリーズ共通参照画像');
+  await upload('series.png');
+  await page.goto(workUrl);
+  await expect(page.getByText('使用する参照画像：シリーズ共通（登録済み）')).toBeVisible();
+  await openPanel(page, summary);
+  await mode.selectOption('both');
+  await expect(page.getByText('使用する参照画像：シリーズ共通（登録済み）・セット専用（登録済み）')).toBeVisible();
+  await saved(page);
+  await page.getByRole('link', { name: 'セット専用参照画像の登録欄へ' }).click();
+  await expect(page).toHaveURL(workUrl + '?reference');
+  await expect(page.locator('#reference-registration h2')).toBeInViewport();
+  await expect(page.locator('#reference-registration h2')).toHaveText('セット専用参照画像');
+  await mode.selectOption('none');
+  await expect(page.getByText('使用する参照画像：使用しない')).toBeVisible();
+  await expect(page.getByText(/現在の使用設定では使いません/)).toBeVisible();
+  await expect(page.getByAltText('登録された参照画像')).toBeVisible();
+});
+
+test('旧JSONのセット設定は初回に反映し、シリーズ共通への補完は初期選択しない', async ({ page }) => {
+  await addSeries(page, 'スタンプ');
+  const seriesUrl = page.url();
+  await addWork(page, '別の作品セット');
+  await page.goto(seriesUrl);
+  await addWork(page);
+  const workUrl = page.url();
+  const data = JSON.parse(await readFixture('sticker-8.json'));
+  Object.assign(data.set, { protagonist: 'motif', referenceMode: 'series', referenceRole: 'character' });
+  await importJSON(page, JSON.stringify(data));
+  await expect(page.getByText(/他の 1 セットでも/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '中心に描くもの — モチーフ主体' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: /参照画像でそろえるもの — キャラクター/ }).check();
+  await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+  await expect(page.getByText(/端末に保存しました/)).toBeVisible();
+  await page.goto(workUrl);
+  await expect(page.getByText('中心に描くもの：モチーフ主体（セット固有）')).toBeVisible();
+  await page.goto(seriesUrl);
+  await openPanel(page, 'シリーズ共通参照画像を登録する');
+  await expect(page.getByLabel('シリーズで中心に描くもの')).toHaveValue('inherit');
+  await expect(page.getByRole('combobox', { name: '参照画像でそろえるもの', exact: true })).toHaveValue('character');
 });

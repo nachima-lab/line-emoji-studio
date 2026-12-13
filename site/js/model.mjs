@@ -14,9 +14,21 @@ export const designFields = ['phrase', 'motif', 'usageScene', 'composition', 'po
   'expression', 'direction', 'mainColor', 'subColor', 'decoration', 'text', 'textPosition',
   'textSizePolicy', 'required', 'ng', 'priority'];
 export const statuses = { production: '制作中', preparing: '提出準備完了', scheduled: '申請予定', submitted: '申請済み', reviewing: '審査中', approved: '承認', selling: '販売中' };
-export const protagonists = { inherit: 'シリーズに従う（未設定）', text: '文字主体', character: 'キャラクター主体', motif: 'モチーフ主体' };
+export const protagonists = { inherit: 'シリーズ共通の設定を使う', text: '文字主体', character: 'キャラクター主体', motif: 'モチーフ主体' };
 export const referenceModes = { series: 'シリーズ共通のみ', work: '作品セット専用のみ', both: '両方', none: '使用しない' };
-export const referenceRoles = { style: '画風参照型', character: 'キャラクター固定型' };
+export const referenceRoles = { style: '画風をそろえる', character: 'キャラクターの見た目をそろえる' };
+export const workReferenceRoles = { inherit: 'シリーズ共通の設定を使う', ...referenceRoles };
+export function effectiveReference(series, work) {
+  function resolve(key, fallback) {
+    // Legacy sets with no stored role used style; new sets explicitly store inherit.
+    const individual = work?.[key] ?? (work && key === 'referenceRole' ? 'style' : 'inherit');
+    if (individual !== 'inherit') return { value: individual, source: 'セット固有' };
+    const shared = series[key];
+    return shared && shared !== 'inherit' ? { value: shared, source: 'シリーズ共通' } : { value: fallback, source: '初期値' };
+  }
+  return { protagonist: resolve('protagonist', null), referenceRole: resolve('referenceRole', 'style'),
+    referenceMode: work?.referenceMode ?? 'none' };
+}
 export const uuid = () => crypto.randomUUID();
 export const now = () => new Date().toISOString();
 export function requireValue(condition, message) {
@@ -35,10 +47,10 @@ export function validateSettings(settings) {
   requireValue(settings && Object.keys(seriesFields).every(key => typeof settings[key] === 'string'), 'シリーズ共通設定の文字列が不足しています。');
   requireValue(settings.name.trim(), 'シリーズ名を入力してください。');
 }
-export function createWork(series, { name, count, protagonist = 'inherit', referenceMode = 'none', referenceRole = 'style' }) {
+export function createWork(series, { name, count, protagonist = 'inherit', referenceMode = 'none', referenceRole = 'inherit' }) {
   requireValue(name.trim(), '作品セット名を入力してください。');
   requireValue(specs[series.type].counts.includes(count), '制作種別に対応する個数を選んでください。');
-  requireValue(Object.hasOwn(protagonists, protagonist) && Object.hasOwn(referenceModes, referenceMode) && Object.hasOwn(referenceRoles, referenceRole), '主役または参照設定が無効です。');
+  requireValue(Object.hasOwn(protagonists, protagonist) && Object.hasOwn(referenceModes, referenceMode) && Object.hasOwn(workReferenceRoles, referenceRole), '主役または参照設定が無効です。');
   const designs = Array.from({ length: count }, (_, i) => ({
     id: uuid(), number: String(i + 1).padStart(3, '0'),
     ...Object.fromEntries(designFields.map(key => [key, ''])),

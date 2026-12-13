@@ -1,32 +1,33 @@
-import { kinds, seriesFields, protagonists, referenceModes, referenceRoles, designFields } from './model.mjs';
+import { kinds, seriesFields, protagonists, referenceModes, referenceRoles, effectiveReference, designFields } from './model.mjs';
 import { designLabels, designDocument } from './design.mjs';
 import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 
 export const consultationRules = 'まず決めるために必要なことを最大5つ質問してください。推測で埋めず、いきなり最終JSONや最終文案を出さないでください。複数案は2〜3個の選択肢・理由・注意点を示し、私が選んだ内容を確認してから最終出力してください。';
 export function contextText(series, work, { includeDesign = true } = {}) {
+  const effective = effectiveReference(series, work);
   return [kinds[series.type], 'シリーズ — ' + series.settings.name,
     work ? '作品セット — ' + work.name + '／' + work.count + '個' : '作品セットは相談して決めます。',
     ...Object.entries(seriesFields).map(([key, label]) => label + ' — ' + (series.settings[key]?.trim() || '未入力')),
-    '中心に描くもの — ' + (protagonists[work?.protagonist === 'inherit' ? series.protagonist : work?.protagonist ?? series.protagonist] || '未定'),
-    ...(work ? ['使うお手本画像 — ' + (referenceModes[work.referenceMode] ?? '未入力')] : []),
-    'お手本画像でそろえるもの — ' + (referenceRoles[work?.referenceRole ?? series.referenceRole] ?? '未入力'),
+    '中心に描くもの — ' + (protagonists[effective.protagonist.value] ?? '各番号の設計に従う'),
+    ...(work ? ['使用する参照画像 — ' + (referenceModes[effective.referenceMode] ?? '未入力')] : []),
+    '参照画像でそろえるもの — ' + (work ? referenceRoles[effective.referenceRole.value] : (referenceRoles[series.referenceRole] ?? '未入力（設定を継承するセットでは画風をそろえる）')),
     'キャラクター基本設計 — ' + (series.characterDesign?.text || '未定'),
     ...(work && includeDesign ? ['現在の設計', JSON.stringify(designDocument(series, work), null, 2)] : [])].join('\n');
 }
 
 export function consultationPrompt(kind, series, work) {
   const task = kind === 'reference'
-    ? 'お手本画像を相談します。基本形、表情とポーズ、モチーフ、固定色、線と塗り、文字、避けたい表現から必要なことを決めます。最後に画像生成用の文章と、制作室に残す文章（キャラクター基本設計・シリーズの決めごと・お手本画像の使い方）を別々に出してください。'
-    : work ? '各番号の設計を相談します。最後に提示した形式と同じ series・set・emojis の設計JSONを、すべての番号と項目を含めて出してください。空欄は「該当なし」としてください。'
+    ? '参照画像を相談します。基本形、表情とポーズ、モチーフ、固定色、線と塗り、文字、避けたい表現から必要なことを決めます。最後に画像生成用の文章と、制作室に残す文章（キャラクター基本設計・シリーズの決めごと・参照画像の使い方）を別々に出してください。'
+    : work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
       : 'シリーズの決めごとを相談します。最後に、シリーズ名を含む決めごとを上記の欄名ごとに「欄名：内容」の形式で出してください。';
   return [consultationRules, contextText(series, work), task].join('\n\n');
 }
 
 export function referenceSheetPrompt(series, work) {
-  return ['このシリーズで使うお手本画像（参照シート）を1枚、画像として生成してください。',
+  return ['このシリーズで使う参照画像を1枚、画像として生成してください。',
     contextText(series, work, { includeDesign: false }),
     '画風（線・塗り）、配色、文字の見本、モチーフの見本を、見比べやすく並べた見本集にしてください。キャラクターの特徴をそろえる設定なら、顔・体形・特徴も見本に含めてください。各番号の完成した絵文字・スタンプの構図そのものは描かないでください。未入力の項目が制作に必要なら、画像を生成する前に確認してください。',
-    'この相談文を制作室からChatGPTに貼っています。生成した画像は端末に保存し、制作室の「' + (work ? 'セット専用' : 'シリーズ共通') + 'のお手本画像」に登録します。'].join('\n\n');
+    'この相談文を制作室からChatGPTに貼っています。生成した画像は端末に保存し、制作室の「' + (work ? 'セット専用' : 'シリーズ共通') + 'の参照画像」に登録します。'].join('\n\n');
 }
 
 export function consultationBox(label, value) {
@@ -42,12 +43,13 @@ export function consultationBox(label, value) {
 export function newSeriesPrompt(type) {
   return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。次の段階を順番に進め、各段階で私の確認を取ってから次へ進んでください。',
     '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）、シリーズ名の候補。',
-    '②シリーズの決めごと：画風の詳細、線・塗り、色、文字の扱い、NGなど。作品セットで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif／シリーズに従う inherit）、使うお手本画像（使わない none／シリーズ共通 series／セット専用 work）、お手本画像でそろえるもの（画風 style／キャラクターの特徴 character）を、質問と選択肢で一緒に決めてください。お手本画像は制作室で登録するので、この相談では使い方を決めます。',
+    '②シリーズの決めごと：画風、線・塗り、色、文字の扱い、NGなど。シリーズで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。セットで使用する参照画像（使わない none／シリーズ共通 series／セット専用 work／両方 both）も確認してください。画像ファイルは制作室で登録します。',
     '③各番号の個別設計：文言、使用場面、描くもの・構図。',
     '全部決まったら「ではJSONで出しますか」と提案し、私が了承してから、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体を出してください。',
-    'series は全13項目、set は作品セット名 name・整数 count と、相談で決めた protagonist・referenceMode・referenceRole（日本語のラベルではなく上記の英字の値）を含めます。シリーズ共通の設定も決めたときは series に protagonist と referenceRole を追加できます。emojis は全番号分の配列です。番号は001から3桁文字列、空欄は「該当なし」。以下は構造例です。実際には全番号を出してください。',
-    JSON.stringify({ series: Object.fromEntries(Object.entries(seriesFields).map(([key,label]) => [key,label])),
-      set: { name: '作品セット名', count: type === 'emoji' ? 24 : 8, protagonist: 'character', referenceMode: 'work', referenceRole: 'character' },
+    'series に共通の全13項目と、合意した protagonist・referenceRole を書いてください。set に作品セット名 name、整数 count、referenceMode を書きます。set の protagonist・referenceRole は通常省略してシリーズの設定を使います。セット固有の変更が必要な場合だけ英字の具体値を書いてください。既存の個別設定からシリーズ共通に戻す場合は inherit を指定します。emojis は全番号分の配列です。番号は001から3桁文字列、文章の空欄は「該当なし」。以下は構造例です。',
+    JSON.stringify({ series: { ...Object.fromEntries(Object.entries(seriesFields).map(([key,label]) => [key,label])),
+      protagonist: 'character', referenceRole: 'character' },
+      set: { name: '作品セット名', count: type === 'emoji' ? 24 : 8, referenceMode: 'work' },
       emojis: [{ number: '001', ...Object.fromEntries(designFields.map(key => [key,designLabels[key]])) }] }, null, 2)].join('\n\n');
 }
 

@@ -1,4 +1,4 @@
-import { createImage, designFields, now, protagonists, requireValue, seriesFields } from './model.mjs';
+import { createImage, designFields, now, protagonists, effectiveReference, requireValue, seriesFields } from './model.mjs';
 import { designLabels } from './design.mjs';
 
 export const reviewLabels = { pending: '未確認', ok: 'OK', fix: '要修正' };
@@ -60,15 +60,15 @@ export function automaticShrink(type, result) {
 }
 
 export function imagePrompt(series, work, numbers, layout, corrections = false) {
-  const role = work.protagonist === 'inherit' ? series.protagonist : work.protagonist;
-  const reference = work.referenceMode === 'none' ? '参照シートは使用しません。'
-    : '指定の参照シート（' + ({ series: 'シリーズ共通', work: 'セット専用', both: 'シリーズ共通とセット専用' }[work.referenceMode] ?? '共通') +
-      '）を別途添付します。' + (work.referenceRole === 'character' ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
+  const { protagonist, referenceRole, referenceMode } = effectiveReference(series, work);
+  const reference = referenceMode === 'none' ? '参照画像は使用しません。'
+    : '指定の参照画像（' + ({ series: 'シリーズ共通', work: 'セット専用', both: 'シリーズ共通とセット専用' }[referenceMode] ?? '共通') +
+      '）を別途添付します。' + (referenceRole.value === 'character' ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
   const header = [corrections ? '次の番号の画像を作り直してください。' : 'LINE用の画像を生成してください。',
     layout.cols + '列×' + layout.rows + '行。左上から右へ、次の行へ進み、指定番号の順に配置してください。',
     '背景は全面同じ色（白または透明）にしてください。各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
     work.type === 'emoji' ? '絵文字は余白なし寄りで、セルの画像いっぱいに描いてください。' : 'スタンプは周囲に約10pxの余白を空けてください。',
-    '主役 — ' + (protagonists[role] ?? '未設定'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
+    '主役 — ' + (protagonists[protagonist.value] ?? '各番号の設計に従う'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
     ...Object.entries(seriesFields).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
   return [...header, ...numbers.map(number => {
     const item = work.designs.find(row => row.number === number);

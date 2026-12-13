@@ -288,3 +288,5 @@ button, a, input, select, summary { touch-action: manipulation; }
   transform: scale(var(--composition-scale, 1));
 }
 #image-dock-controls > small { display: block; text-align: center; font-size: .72rem; }
+
+#reference-registration, #reference-settings { scroll-margin-block-start: 4rem; }

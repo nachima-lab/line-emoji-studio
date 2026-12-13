@@ -2,7 +2,7 @@ import { validCompositionScale } from './production.mjs';
 import { customFontId, formats, fontPath, checkFontBytes } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
 import {
-  schemaVersion, specs, statuses, protagonists, referenceModes, referenceRoles, designFields,
+  schemaVersion, specs, statuses, protagonists, referenceModes, workReferenceRoles, designFields,
   validateSettings, requireValue, uuid, now
 } from './model.mjs';
 
@@ -36,7 +36,7 @@ export function validateManifest(data) {
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');
   requireValue(typeof work.name === 'string' && work.name.trim() && specs[work.type].counts.includes(work.count), '作品セット名または個数が不正です。');
   requireValue(enumValue(statuses, work.status) && enumValue(protagonists, work.protagonist)
-    && enumValue(referenceModes, work.referenceMode) && enumValue(referenceRoles, work.referenceRole), '作品のステータスまたは参照設定が不正です。');
+    && enumValue(referenceModes, work.referenceMode) && enumValue(workReferenceRoles, work.referenceRole), '作品のステータスまたは参照設定が不正です。');
   requireValue(record(work.sales) && strings(work.sales, ['plannedDate', 'submittedDate', 'approvedDate', 'saleDate', 'lineItemId', 'title', 'description'])
     && Array.isArray(work.history), '販売情報または変更履歴が不正です。');
   requireValue(Array.isArray(work.designs) && work.designs.length === work.count, '個別設計の件数が一致しません。');

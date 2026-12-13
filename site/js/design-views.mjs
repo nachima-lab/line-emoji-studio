@@ -148,6 +148,7 @@ export function importView(work, commands, targetNumber) {
         if (targetNumber) {
           plan.seriesChanges = [];
           plan.setChanges = [];
+          plan.sharedCandidates = [];
         }
         const keeps = new Set();
         if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
@@ -168,12 +169,20 @@ export function importView(work, commands, targetNumber) {
             choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
         const setChoices = plan.setChanges.length
           ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
+        const shared = new Set();
+        const sharedChoices = plan.sharedCandidates.length ? card(heading('シリーズ共通の設定に追加する（任意）'),
+          note('このJSONには作品セットの設定があります。下で選ぶと、同じ値を今後のシリーズ共通設定にも使えます。選ばなくてもこのセットは制作できます。'),
+          plan.siblingCount ? note('シリーズ内の他の ' + plan.siblingCount + ' セットでも、シリーズ共通の設定を使う項目に反映されます。') : null,
+          ...plan.sharedCandidates.map(({ key, value }) => labeled(referenceLabels[key] + ' — ' + referenceValues[key][value],
+            el('input', { type: 'checkbox', onchange: event => {
+              if (event.target.checked) shared.add(key); else shared.delete(key);
+            } })))) : null;
         const confirm = button('この内容で一括更新', async event => {
           const target = event.currentTarget;
           target.disabled = true;
           field.disabled = true;
           try {
-            const saved = await commands.applyImport(plan, keeps);
+            const saved = await commands.applyImport(plan, keeps, shared);
             preview.replaceChildren();
             if (saved) {
               commands.setDraft(key, '');
@@ -188,8 +197,8 @@ export function importView(work, commands, targetNumber) {
         preview.append(heading('取込確認'), note(plan.series.settings.name + ' › ' + plan.work.name + '・' + work.count + '個'),
           note(plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
           (namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null) ?? '',
-          keepingReferenceChanges ? note('中心に描くものとお手本画像の設定は、初期選択では現在の内容を保持します。変更する項目は「反映する」を選んでください。') : null,
-          seriesChoices ?? '', setChoices ?? '',
+          keepingReferenceChanges ? note('中心に描くものと参照画像の設定は、初期選択では現在の内容を保持します。変更する項目は「反映する」を選んでください。') : null,
+          seriesChoices ?? '', setChoices ?? '', sharedChoices,
           ...plan.groups.map(group => el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'),
             group.changes.length ? choices(group.changes, group.number, designLabels, keeps) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),
           note('更新対象の番号は完成扱いになります。差分は各番号を開くと選択できます。'), confirm);

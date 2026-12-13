@@ -1,6 +1,9 @@
 export const routes = {
   home: '#/', series: type => '#/' + type, detail: row => '#/' + row.type + '/' + row.id,
   work: row => '#/' + row.type + '/' + row.seriesId + '/' + row.id,
+  seriesReference: row => routes.detail(row) + '?reference',
+  workReference: row => routes.work(row) + '?reference',
+  workReferenceSettings: row => routes.work(row) + '?guide',
   item: (row, number) => routes.work(row) + '/design/' + number,
   import: row => routes.work(row) + '/import',
   export: row => routes.work(row) + '/export',
@@ -29,7 +32,7 @@ export function readRoute() {
     }
     return { page: 'missing' };
   }
-  if (['emoji', 'sticker'].includes(page)) return { page: workId ? 'work' : seriesId ? 'detail' : 'series', type: page, seriesId, workId, confirmDelete: query === 'delete' };
+  if (['emoji', 'sticker'].includes(page)) return { page: workId ? 'work' : seriesId ? 'detail' : 'series', type: page, seriesId, workId, query, confirmDelete: query === 'delete' };
   if (parts.length === 1 && ['', 'works', 'restore', 'settings', 'diagnostics', 'schedule'].includes(page)) return { page: page || 'home' };
   return { page: 'missing' };
 }

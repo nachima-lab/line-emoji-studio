@@ -25,7 +25,7 @@ for (const [type, count] of [['emoji', 24], ['sticker', 8]]) {
       item.history[0].changes.some(change => change.key === 'phrase' && change.from === '')));
     const legacy = JSON.parse(text);
     assert.deepEqual(designDocument(updated.series, updated.work), {
-      ...legacy, set: { ...legacy.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' }
+      ...legacy, set: { ...legacy.set, protagonist: 'inherit', referenceMode: 'none', referenceRole: 'inherit' }
     });
   });
 }
@@ -120,8 +120,44 @@ test('新規企画の設定を反映し、再取込の保持選択と旧JSONに�
   assert.equal(next.work.protagonist, 'character');
   assert.equal(next.work.referenceMode, 'series');
   data.set.referenceRole = '自由文';
-  assert.throws(() => previewDesign(JSON.stringify(data), series, work), /set\.referenceRole.*画風参照型/);
+  assert.throws(() => previewDesign(JSON.stringify(data), series, work), /set\.referenceRole.*画風をそろえる/);
   const { exportBackup, duplicateBackup } = await import('../site/js/backup.mjs');
   const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, next.series, next.work, [])));
   assert.deepEqual(designDocument(restored.series[0], restored.works[0]), designDocument(next.series, next.work));
+});
+
+test('新規取込はシリーズ設定を継承し、旧JSONの共通設定への補完は明示選択でだけ反映する', async () => {
+  const { newSeriesDesign } = await import('../site/js/design.mjs');
+  const { effectiveReference } = await import('../site/js/model.mjs');
+  const { imagePrompt } = await import('../site/js/production.mjs');
+  const { consultationPrompt } = await import('../site/js/consultation.mjs');
+  const { exportBackup, duplicateBackup } = await import('../site/js/backup.mjs');
+  const json = JSON.parse(await input());
+  Object.assign(json.series, { protagonist: 'motif', referenceRole: 'character' });
+  json.set.referenceMode = 'series';
+  const created = newSeriesDesign(JSON.stringify(json), 'sticker', createSeries, createWork);
+  assert.equal(created.work.referenceRole, 'inherit');
+  assert.deepEqual(effectiveReference(created.series, created.work).referenceRole, { value: 'character', source: 'シリーズ共通' });
+  assert.match(imagePrompt(created.series, created.work, ['001'], { cols: 1, rows: 1 }), /キャラクターの特徴を固定/);
+  assert.match(consultationPrompt('reference', created.series, created.work), /参照画像でそろえるもの — キャラクターの見た目をそろえる/);
+  const legacy = { ...created.work, referenceRole: 'style', protagonist: 'text' };
+  assert.equal(effectiveReference(created.series, legacy).referenceRole.value, 'style');
+  assert.equal(effectiveReference(created.series, legacy).protagonist.value, 'text');
+  assert.equal(effectiveReference({}, created.work).referenceRole.value, 'style');
+  const restored = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, created.series, created.work, [])));
+  assert.equal(restored.works[0].referenceRole, 'inherit');
+
+  delete json.series.protagonist;
+  delete json.series.referenceRole;
+  Object.assign(json.set, { protagonist: 'text', referenceRole: 'style' });
+  const { series, work } = fixture();
+  const plan = previewDesign(JSON.stringify(json), series, work, { offerShared: true });
+  assert.deepEqual(plan.sharedCandidates.map(({ key }) => key), ['protagonist', 'referenceRole']);
+  const individual = applyDesign(plan, new Set());
+  assert.equal(individual.series.referenceRole, undefined);
+  assert.equal(individual.work.referenceRole, 'style');
+  assert.equal(applyDesign(plan, new Set(), new Set(['referenceRole'])).series.referenceRole, 'style');
+  assert.deepEqual(previewDesign(JSON.stringify(json), individual.series, individual.work, { offerShared: true }).sharedCandidates, []);
+  const previous = await inspectBackup(JSZip, new Blob([await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url))]));
+  assert.equal(effectiveReference(previous.series, previous.work).referenceRole.value, 'style');
 });

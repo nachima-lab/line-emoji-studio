@@ -1,4 +1,4 @@
-import { designFields, seriesFields, protagonists, referenceModes, referenceRoles, now, requireValue } from './model.mjs';
+import { designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
 
 export const designLabels = {
   phrase: '文言', motif: 'モチーフ', usageScene: '使用場面', composition: '構図',
@@ -9,9 +9,9 @@ export const designLabels = {
 };
 const seriesKeys = Object.keys(seriesFields);
 export const referenceLabels = {
-  protagonist: '中心に描くもの', referenceMode: '使うお手本画像', referenceRole: 'お手本画像でそろえるもの'
+  protagonist: '中心に描くもの', referenceMode: '使用する参照画像', referenceRole: '参照画像でそろえるもの'
 };
-export const referenceValues = { protagonist: protagonists, referenceMode: referenceModes, referenceRole: referenceRoles };
+export const referenceValues = { protagonist: protagonists, referenceMode: referenceModes, referenceRole: workReferenceRoles };
 const seriesReferenceKeys = ['protagonist', 'referenceRole'];
 const workReferenceKeys = Object.keys(referenceValues);
 const referenceDefaults = { protagonist: 'inherit', referenceMode: 'none', referenceRole: 'style' };
@@ -20,7 +20,7 @@ const referenceFields = (source, keys) => Object.fromEntries(keys.filter(key => 
 function readReferenceFields(source, keys, label) {
   const fields = referenceFields(source, keys);
   for (const [key, value] of Object.entries(fields)) {
-    const options = referenceValues[key];
+    const options = label === 'series' && key === 'referenceRole' ? referenceRoles : referenceValues[key];
     requireValue(typeof value === 'string' && Object.hasOwn(options, value),
       label + '.' + key + '（' + referenceLabels[key] + '）は ' +
       Object.entries(options).map(([id, name]) => id + '（' + name + '）').join('／') + ' から選んでください。');
@@ -121,11 +121,16 @@ export function appendDesignChange(item, edits, source, editSession) {
 const noTextFrom = text => /^(?:文字\s*(?:なし|無し|ナシ|不要)|テキスト\s*(?:なし|無し)|no\s*text)[。.]?$/i
   .test(text.normalize('NFKC').trim());
 
-export function previewDesign(text, series, work) {
+export function previewDesign(text, series, work, { offerShared = false } = {}) {
   const incoming = parseDesign(text, work);
   const byNumber = new Map(work.designs.map(item => [item.number, item]));
+  const sharedCandidates = offerShared && !hasDesign(work)
+    && ['series', 'both'].includes(incoming.set.referenceMode ?? work.referenceMode)
+    ? seriesReferenceKeys.filter(key => !Object.hasOwn(incoming.series, key)
+      && (!series[key] || series[key] === 'inherit') && incoming.set[key] && incoming.set[key] !== 'inherit')
+      .map(key => ({ key, value: incoming.set[key] })) : [];
   return {
-    series, work,
+    series, work, sharedCandidates,
     seriesChanges: [
       ...differences(series.settings, referenceFields(incoming.series, seriesKeys)),
       ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
@@ -142,11 +147,14 @@ export function previewDesign(text, series, work) {
   };
 }
 
-export function applyDesign(plan, keeps) {
+export function applyDesign(plan, keeps, shared = new Set()) {
   const accepted = (changes, group) => Object.fromEntries(changes
     .filter(change => !keeps.has(group + ':' + change.key)).map(change => [change.key, change.to]));
   const groups = new Map(plan.groups.map(group => [group.number, group.changes]));
   const seriesEdits = accepted(plan.seriesChanges, 'series');
+  for (const { key, value } of plan.sharedCandidates) {
+    if (shared.has(key)) seriesEdits[key] = value;
+  }
   let series = plan.series;
   if (Object.keys(seriesEdits).length) {
     series = { ...series, ...referenceFields(seriesEdits, seriesReferenceKeys),
