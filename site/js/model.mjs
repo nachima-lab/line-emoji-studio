@@ -21,8 +21,9 @@ export const workReferenceRoles = { inherit: 'シリーズ共通の設定を使�
 export function effectiveReference(series, work) {
   function resolve(key, fallback) {
     // Legacy sets with no stored role used style; new sets explicitly store inherit.
-    const individual = work?.[key] ?? (work && key === 'referenceRole' ? 'style' : 'inherit');
-    if (individual !== 'inherit') return { value: individual, source: 'セット固有' };
+    if (work && key === 'referenceRole' && work[key] == null) return { value: 'style', source: '初期値' };
+    const individual = work?.[key] ?? 'inherit';
+    if (individual !== 'inherit') return { value: individual, source: 'セットに保存済み' };
     const shared = series[key];
     return shared && shared !== 'inherit' ? { value: shared, source: 'シリーズ共通' } : { value: fallback, source: '初期値' };
   }

@@ -631,7 +631,7 @@ test('旧JSONのセット設定は初回に反映し、シリーズ共通への�
   await page.getByRole('button', { name: 'この内容で一括更新' }).click();
   await expect(page.getByText(/端末に保存しました/)).toBeVisible();
   await page.goto(workUrl);
-  await expect(page.getByText('中心に描くもの：モチーフ主体（セット固有）')).toBeVisible();
+  await expect(page.getByText('中心に描くもの：モチーフ主体（セットに保存済み）')).toBeVisible();
   await page.goto(seriesUrl);
   await openPanel(page, 'シリーズ共通参照画像を登録する');
   await expect(page.getByLabel('シリーズで中心に描くもの')).toHaveValue('inherit');

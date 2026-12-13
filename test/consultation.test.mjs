@@ -72,3 +72,15 @@ test('企画相談は設定の選択肢を示し、参照画像の相談文は�
   for (const word of ['絵柄 — 鉛筆線', '色 — 藍色', '線 — 未入力', '中心に描くもの — モチーフ主体',
     'セット専用のみ', 'キャラクターの見た目をそろえる', '文字の見本', 'モチーフの見本', '構図そのものは描かない', '端末に保存']) assert.ok(text.includes(word), word);
 });
+
+test('参照画像の相談文の末尾は使用設定に対応する', async () => {
+  const { referenceSheetPrompt } = await import('../site/js/consultation.mjs');
+  const series = createSeries('sticker', { name: '検証' });
+  const work = createWork(series, { name: '検証セット', count: 8 });
+  const lastLine = work => referenceSheetPrompt(series, work).split('\n').at(-1);
+  assert.match(lastLine(), /シリーズ共通参照画像に登録します。$/);
+  assert.match(lastLine({ ...work, referenceMode: 'series' }), /シリーズ共通参照画像に登録します。$/);
+  assert.match(lastLine({ ...work, referenceMode: 'work' }), /セット専用参照画像に登録します。$/);
+  assert.match(lastLine({ ...work, referenceMode: 'both' }), /共有する見本はシリーズ共通参照画像に、この作品だけの見本はセット専用参照画像に登録します。$/);
+  assert.match(lastLine({ ...work, referenceMode: 'none' }), /使用しない設定.*使用設定を変更したとき/);
+});

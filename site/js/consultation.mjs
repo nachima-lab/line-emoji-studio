@@ -23,11 +23,21 @@ export function consultationPrompt(kind, series, work) {
   return [consultationRules, contextText(series, work), task].join('\n\n');
 }
 
+export function referenceRegistrationInstruction(series, work) {
+  const mode = work ? effectiveReference(series, work).referenceMode : 'series';
+  return {
+    series: '生成した画像は端末に保存し、制作室のシリーズ共通参照画像に登録します。',
+    work: '生成した画像は端末に保存し、制作室のセット専用参照画像に登録します。',
+    both: '生成した画像は端末に保存し、共有する見本はシリーズ共通参照画像に、この作品だけの見本はセット専用参照画像に登録します。',
+    none: '現在は参照画像を使用しない設定です。生成した画像は端末に保存し、使用設定を変更したときに、選んだ登録欄に登録します。'
+  }[mode];
+}
+
 export function referenceSheetPrompt(series, work) {
   return ['このシリーズで使う参照画像を1枚、画像として生成してください。',
     contextText(series, work, { includeDesign: false }),
     '画風（線・塗り）、配色、文字の見本、モチーフの見本を、見比べやすく並べた見本集にしてください。キャラクターの特徴をそろえる設定なら、顔・体形・特徴も見本に含めてください。各番号の完成した絵文字・スタンプの構図そのものは描かないでください。未入力の項目が制作に必要なら、画像を生成する前に確認してください。',
-    'この相談文を制作室からChatGPTに貼っています。生成した画像は端末に保存し、制作室の「' + (work ? 'セット専用' : 'シリーズ共通') + 'の参照画像」に登録します。'].join('\n\n');
+    referenceRegistrationInstruction(series, work)].join('\n\n');
 }
 
 export function consultationBox(label, value) {

@@ -1,4 +1,4 @@
-import { referenceSheetPrompt } from './consultation.mjs';
+import { referenceSheetPrompt, referenceRegistrationInstruction } from './consultation.mjs';
 import { routes } from './router.mjs';
 import { protagonists, referenceRoles, workReferenceRoles, referenceModes, effectiveReference } from './model.mjs';
 import { el, button, labeled, select, note, heading, card, actions, errorBox, message, copyText, link } from './ui.mjs';
@@ -22,8 +22,8 @@ export function referenceStatus(series, work, commands) {
     useShared && !shared ? 'シリーズ共通参照画像は未登録です。' + (dedicated ? 'セット専用には画像が登録されています。' : '') : '',
     useDedicated && !dedicated ? 'セット専用参照画像は未登録です。' + (shared ? 'シリーズ共通には画像が登録されています。' : '') : ''
   ].filter(Boolean);
-  const individualWithoutSeries = ((!series.protagonist || series.protagonist === 'inherit') && protagonist.source === 'セット固有')
-    || (!series.referenceRole && referenceRole.source === 'セット固有');
+  const individualWithoutSeries = ((!series.protagonist || series.protagonist === 'inherit') && protagonist.source === 'セットに保存済み')
+    || (!series.referenceRole && referenceRole.source === 'セットに保存済み');
   return [
     note('中心に描くもの：' + (protagonists[protagonist.value] ?? '各番号の設計に従う') + '（' + protagonist.source + '）'),
     note('参照画像でそろえるもの：' + referenceRoles[referenceRole.value] + '（' + referenceRole.source + '）'),
@@ -57,9 +57,11 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
   character.value = row.characterDesign?.text ?? '';
   character.addEventListener('input', () => update('characterDesign', character.value));
   const usage = note('');
+  const copyHint = note('');
   function refreshUsage() {
+    const latest = isSeries ? null : commands.getWork(row.id);
+    copyHint.textContent = '相談文をChatGPTに貼り付けます。' + referenceRegistrationInstruction(isSeries ? row : series, latest);
     if (isSeries) return;
-    const latest = commands.getWork(row.id);
     usage.textContent = ['work', 'both'].includes(latest.referenceMode)
       ? 'この作品セットだけで使う参照画像です。'
       : 'この作品セットだけの登録欄です。現在の使用設定では使いません。';
@@ -128,7 +130,7 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
     heading(isSeries ? 'シリーズ共通参照画像' : 'セット専用参照画像'),
     isSeries ? note('同じシリーズの複数セットで共有できます。') : usage,
     image, copy, copyResult, copyFallback,
-    note('相談文をChatGPTに貼り、作った画像を端末に保存して、この欄から登録します。'), viewer);
+    copyHint, viewer);
   return card(heading(isSeries ? 'キャラクター・シリーズ参照画像' : '作品セットで中心に描くものと参照画像'),
     isSeries ? labeled('キャラクター基本設計', character) : null,
     choice(isSeries ? 'シリーズで中心に描くもの' : '作品セットで中心に描くもの', 'protagonist',
