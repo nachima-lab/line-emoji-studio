@@ -9,7 +9,7 @@ test('相談の進め方と作品の情報を埋め込み、種別ごとの4言�
     const series = createSeries(type, { name: '鳥シリーズ', style: '線画' });
     const work = createWork(series, { name: '試作', count: type === 'emoji' ? 24 : 8 });
     work.designs[0].phrase = 'おはよう';
-    for (const text of [consultationPrompt('design', series, work), consultationPrompt('reference', series, work), listingPrompt(series, work)]) {
+    for (const text of [consultationPrompt('design', series, work), listingPrompt(series, work)]) {
       for (const term of ['最大5つ', '選択肢', '確認してから', '鳥シリーズ', '試作', 'おはよう']) assert.ok(text.includes(term), term);
     }
     const text = listingPrompt(series, work);
@@ -21,7 +21,7 @@ test('相談の進め方と作品の情報を埋め込み、種別ごとの4言�
       assert.equal(stampCategories.taste.length, 11);
       assert.equal(stampCategories.character.length, 13);
     }
-    assert.match(consultationPrompt('reference', series, work), /画像生成用の文章.*キャラクター基本設計・シリーズの決めごと・参照画像の使い方/);
+    assert.match(consultationPrompt('reference', series, work), /画風（質感・雰囲気・色感）/);
   }
 });
 
@@ -69,8 +69,9 @@ test('企画相談は設定の選択肢を示し、参照画像の相談文は�
   assert.equal(example.series.protagonist, 'character');
   assert.equal(example.series.referenceRole, 'character');
   const text = referenceSheetPrompt(series, work);
-  for (const word of ['絵柄 — 鉛筆線', '色 — 藍色', '線 — 未入力', '中心に描くもの — モチーフ主体',
-    'セット専用のみ', 'キャラクターの見た目をそろえる', '文字の見本', 'モチーフの見本', '構図そのものは描かない', '端末に保存']) assert.ok(text.includes(word), word);
+  for (const word of ['質感：鉛筆線', '色調：藍色', '線：未設定。生成前に相談して決める',
+    '6〜8点', '再生成は最大2回まで', '端末に保存']) assert.ok(text.includes(word), word);
+
 });
 
 test('参照画像の相談文の末尾は使用設定に対応する', async () => {
@@ -83,4 +84,34 @@ test('参照画像の相談文の末尾は使用設定に対応する', async ()
   assert.match(lastLine({ ...work, referenceMode: 'work' }), /セット専用参照画像に登録します。$/);
   assert.match(lastLine({ ...work, referenceMode: 'both' }), /共有する見本はシリーズ共通参照画像に、この作品だけの見本はセット専用参照画像に登録します。$/);
   assert.match(lastLine({ ...work, referenceMode: 'none' }), /使用しない設定.*使用設定を変更したとき/);
+});
+
+test('単一キャラが明記されたキャラクター作品だけに造形の追記を出す', () => {
+  const series = createSeries('sticker', {
+    name: 'テスト', color: '赤', line: '細い線', ng: '強い光沢',
+    rules: '質感：ざら紙\n色調：淡い青\n雰囲気の参照先：昔の絵本\n登場キャラ数：１\nキャラクター造形：丸い鳥'
+  });
+  series.protagonist = 'character';
+  const work = createWork(series, { name: '鳥', count: 8 });
+  work.designs[0].motif = '木の実';
+  const prompt = () => consultationPrompt('reference', series, work);
+  for (const value of ['質感：ざら紙', '色調：淡い青', '雰囲気の参照先：昔の絵本', '線：細い線', '強い光沢', '木の実',
+    'キャラクター：丸い鳥', '正面・横向き・表情4種', '三面図やポーズ集は作らない']) assert.ok(prompt().includes(value), value);
+  work.protagonist = 'motif';
+  assert.doesNotMatch(prompt(), /正面・横向き/);
+  work.protagonist = 'inherit';
+  series.characterDesign.text = '登場キャラ数：2';
+  assert.doesNotMatch(prompt(), /丸い鳥|正面・横向き/);
+  series.characterDesign.text = '';
+  series.settings.rules = '';
+  assert.doesNotMatch(prompt(), /正面・横向き/);
+});
+
+test('既存の画風・世界観・固定色・補足を使い、未設定とテンプレートの空欄を質問にする', () => {
+  const series = createSeries('sticker', { name: '森', style: '水彩', rules:
+    '世界観：雨上がりの森\n固定色：藍色と生成り\n補足：紙の白さを残す\n線：{線}\n禁止事項：{禁止事項}' });
+  const text = consultationPrompt('reference', series);
+  for (const value of ['質感：水彩', '色調：藍色と生成り', '雰囲気の参照先：雨上がりの森', '制作の補足：紙の白さを残す',
+    '線：未設定。生成前に相談して決める', '作品固有の禁止事項は未設定。生成前に相談して決める']) assert.ok(text.includes(value), value);
+  assert.doesNotMatch(text, /[{｛][^}｝]+[}｝]/);
 });

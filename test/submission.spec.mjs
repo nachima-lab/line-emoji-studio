@@ -233,9 +233,9 @@ test('Phase 4の控えから相談・4言語取込・申請予定・提出用ZIP
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await page.getByRole('link', {name:'ChatGPTで相談する', exact:true}).click();
   await expect(page.getByLabel('相談文の全文').first()).toHaveValue(/最大5つ[\s\S]*Phase 4検証スタンプ/);
-  await openPanel(page, '参照画像を相談する');
-  await expect(page.getByLabel('相談文の全文').last()).toHaveValue(/画像生成用の文章/);
-  await page.getByRole('link', {name:'作品セットに戻る', exact:true}).click();
+  await page.getByRole('link', { name: 'この作品の参照画像を用意する' }).click();
+  await openPanel(page, 'コピーする相談文を確認する');
+  await expect(page.getByLabel('参照画像の相談文の全文')).toHaveValue(/画風（質感・雰囲気・色感）/);
   await openPanel(page, '作品の状態と申請予定日を変更する');
   await page.getByLabel('作品の状態').selectOption('reviewing');
   await page.getByLabel('申請予定日').fill('2026-12-20');

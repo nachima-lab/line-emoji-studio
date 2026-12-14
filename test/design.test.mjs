@@ -139,7 +139,7 @@ test('新規取込はシリーズ設定を継承し、旧JSONの共通設定へ�
   assert.equal(created.work.referenceRole, 'inherit');
   assert.deepEqual(effectiveReference(created.series, created.work).referenceRole, { value: 'character', source: 'シリーズ共通' });
   assert.match(imagePrompt(created.series, created.work, ['001'], { cols: 1, rows: 1 }), /キャラクターの特徴を固定/);
-  assert.match(consultationPrompt('reference', created.series, created.work), /参照画像でそろえるもの — キャラクターの見た目をそろえる/);
+  assert.match(consultationPrompt('design', created.series, created.work), /参照画像でそろえるもの — キャラクターの見た目をそろえる/);
   const legacy = { ...created.work, referenceRole: 'style', protagonist: 'text' };
   assert.equal(effectiveReference(created.series, legacy).referenceRole.value, 'style');
   assert.equal(effectiveReference(created.series, legacy).protagonist.value, 'text');

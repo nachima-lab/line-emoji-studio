@@ -5,7 +5,7 @@ import { seriesFields, kinds, specs, statuses, protagonists, referenceModes, wor
 import { imageCounts } from './production.mjs';
 import { routes } from './router.mjs';
 import { seriesPaste, designList } from './design-views.mjs';
-import { referenceSettings, referenceStatus } from './reference-views.mjs';
+import { referenceSettings } from './reference-views.mjs';
 
 import { el, link, button, title, heading, note, card, actions, labeled, errorBox, message, primary, select, formFields } from './ui.mjs';
 export { el } from './ui.mjs';
@@ -171,11 +171,11 @@ export function seriesDetail(series, rows, commands, confirmDelete, showReferenc
   const counts = Object.fromEntries(specs[series.type].counts.map(count => [count, count + '個']));
   const form = submitForm('作品セットを作成する', [
     labeled('作品セット名', el('input', { name: 'name', 'aria-required': 'true' })),
-    select('設定個数', 'count', counts), select('中心に描くもの', 'protagonist', protagonists, 'inherit'),
-    note('何を中心に描くかを指定します。'),
-    select('使用する参照画像', 'referenceMode', referenceModes, 'none'),
-    note('制作で参照する画像を選びます。'),
-    select('参照画像でそろえるもの', 'referenceRole', workReferenceRoles, 'inherit'), note('画風またはキャラクターの特徴をそろえます。')
+    select('設定個数', 'count', counts),
+    el('details', {}, el('summary', {}, '作成時の参照設定'),
+      select('中心に描くもの', 'protagonist', protagonists, 'inherit'),
+      select('使用する参照画像', 'referenceMode', referenceModes, 'none'),
+      select('参照画像でそろえるもの', 'referenceRole', workReferenceRoles, 'inherit'))
   ], values => commands.addWork(series, { ...values, count: Number(values.count) }));
   form.id = 'new-work';
 
@@ -200,10 +200,8 @@ export function seriesDetail(series, rows, commands, confirmDelete, showReferenc
     return { panel, refresh };
   }
   const designConsult = consult('design', 'ChatGPTで相談する', paste);
-  const referenceConsult = consult('reference', '参照画像を相談する', note('画像を作ったら、下の登録欄を開きます。'));
   function refreshConsultations() {
     designConsult.refresh();
-    referenceConsult.refresh();
   }
   fields.addEventListener('input', refreshConsultations);
   const finished = rows.reduce((sum, row) => sum + row.designs.filter(item => item.complete).length, 0);
@@ -211,8 +209,8 @@ export function seriesDetail(series, rows, commands, confirmDelete, showReferenc
     heading('作品セット一覧'), note('作品セットはLINEの販売ページ1つ分のまとまりです。'),
     note(rows.length ? '作品セットを開いて制作を続けられます。' : 'ChatGPTで相談するか、作品セットを作って始めます。'),
     workList(rows, '作品セットはまだありません。', true),
-    designConsult.panel, referenceConsult.panel,
-    el('details', showReference ? { open: '' } : {}, el('summary', {}, 'シリーズ共通参照画像を登録する'),
+    designConsult.panel,
+    el('details', showReference ? { open: '' } : {}, el('summary', {}, '参照画像を用意する'),
       referenceSettings('series', series, commands, undefined, refreshConsultations)),
     el('details', { id: 'create-work' }, el('summary', {}, '作品セットを作る'), form),
     decisionDetails(settings),
@@ -280,11 +278,6 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
     ...[['設計をChatGPTで相談する', routes.consult(work)], ['画像制作・画像を取り込む', routes.production(work)],
       ['画像確認・完成イメージを見る', routes.review(work)], ['提出準備・最終チェックとZIP', routes.submission(work)],
       ['公開情報・販売情報を編集', routes.publication(work)]].map(([label, href]) => el('li', {}, link(label, href)))));
-  const summary = el('div', { 'aria-label': '参照画像の設定状況' });
-  function refreshReference() {
-    summary.replaceChildren(...referenceStatus(series, commands.getWork(work.id), commands).filter(Boolean));
-  }
-  refreshReference();
   return [title(work.name), guideOpen ? note('参照画像を登録する欄を開きました。') : null, card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     stateLabel, el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
     note('設計は各番号の作り方（文言・モチーフ・構図など）です。'),
@@ -296,10 +289,7 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
     actions(link('ChatGPTの答えを取り込む', routes.import(work)),
       link('設計JSONを書き出す', routes.export(work))),
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
-    card(summary),
-    el('details', { id: 'reference-settings', ...(guideOpen ? { open: '' } : {}) },
-      el('summary', {}, '中心に描くもの・参照画像（このセットの設定）'),
-      referenceSettings('works', work, commands, series, refreshReference)),
+    referenceSettings('works', work, commands, series, undefined, guideOpen),
     el('details', {}, el('summary', {}, '作品の状態と申請予定日を変更する'), state, labeled('申請予定日', date), link('申請予定を見る', routes.schedule)),
     el('details', {}, el('summary', {}, '控えの保存'), backupLabel,
       note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使いません。'),

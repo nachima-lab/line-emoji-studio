@@ -1,142 +1,151 @@
-import { referenceSheetPrompt, referenceRegistrationInstruction } from './consultation.mjs';
-import { routes } from './router.mjs';
-import { protagonists, referenceRoles, workReferenceRoles, referenceModes, effectiveReference } from './model.mjs';
-import { el, button, labeled, select, note, heading, card, actions, errorBox, message, copyText, link } from './ui.mjs';
+import { referenceSheetPrompt } from './consultation.mjs';
+import { protagonists, referenceRoles, workReferenceRoles } from './model.mjs';
+import { el, button, labeled, select, note, heading, card, actions, errorBox, message, copyText } from './ui.mjs';
 
-const seriesProtagonists = { inherit: '未設定', text: protagonists.text, character: protagonists.character, motif: protagonists.motif };
+const seriesProtagonists = { ...protagonists, inherit: '未設定' };
 const workModes = { none: '使用しない', series: 'シリーズ共通', work: 'セット専用', both: '両方' };
+const template = './assets/reference-template.png';
 
-export function referenceStatus(series, work, commands) {
-  const { protagonist, referenceRole, referenceMode } = effectiveReference(series, work);
-  const shared = Boolean(commands.referenceImage('series', series.id));
-  const dedicated = Boolean(commands.referenceImage('works', work.id));
-  const useShared = ['series', 'both'].includes(referenceMode);
-  const useDedicated = ['work', 'both'].includes(referenceMode);
-  const state = saved => saved ? '（登録済み）' : '（未登録）';
-  const sources = [useShared && 'シリーズ共通' + state(shared), useDedicated && 'セット専用' + state(dedicated)].filter(Boolean);
-  const links = [
-    useShared ? link('シリーズの参照画像欄へ', routes.seriesReference(series)) : null,
-    useDedicated ? link('セット専用参照画像の登録欄へ', routes.workReference(work)) : null
-  ];
-  const warnings = [
-    useShared && !shared ? 'シリーズ共通参照画像は未登録です。' + (dedicated ? 'セット専用には画像が登録されています。' : '') : '',
-    useDedicated && !dedicated ? 'セット専用参照画像は未登録です。' + (shared ? 'シリーズ共通には画像が登録されています。' : '') : ''
-  ].filter(Boolean);
-  const individualWithoutSeries = ((!series.protagonist || series.protagonist === 'inherit') && protagonist.source === 'セットに保存済み')
-    || (!series.referenceRole && referenceRole.source === 'セットに保存済み');
-  return [
-    note('中心に描くもの：' + (protagonists[protagonist.value] ?? '各番号の設計に従う') + '（' + protagonist.source + '）'),
-    note('参照画像でそろえるもの：' + referenceRoles[referenceRole.value] + '（' + referenceRole.source + '）'),
-    note('使用する参照画像：' + (sources.join('・') || referenceModes.none)),
-    individualWithoutSeries ? note('シリーズ共通の設定が空欄でも、このセットの設定で制作できます。') : null,
-    ...warnings.map(text => el('p', { class: 'image-warning' }, text)),
-    actions(...links, warnings.length ? link('使用する参照画像を変更する', routes.workReferenceSettings(work)) : null)
-  ];
-}
-
-export function referenceSettings(scope, row, commands, series, onChange = () => {}) {
+export function referenceSettings(scope, row, commands, series, onChange = () => {}, advancedOpen = false) {
   const isSeries = scope === 'series';
+  const getSeries = () => commands.getSeries(isSeries ? row.id : series.id);
+  const getWork = () => isSeries ? null : commands.getWork(row.id);
   const result = el('p', { role: 'status' });
   const box = errorBox();
+  const mainImage = el('div', { class: 'reference-main-image' });
+  const alternate = el('div', { class: 'reference-alternate-image' });
+  const hint = note('');
+  const preview = el('textarea', { readonly: '', rows: 10 });
+  const copyResult = el('p', { role: 'status' });
+  const copy = button('参照画像の相談文をコピーする', async () => {
+    refreshPrompt();
+    if (!await copyText(preview.value, copyResult)) {
+      prompt.open = true;
+      preview.focus();
+      preview.select();
+    }
+  });
+  const prompt = el('details', {}, el('summary', {}, 'コピーする相談文を確認する'), labeled('参照画像の相談文の全文', preview));
+  function refreshPrompt() { preview.value = referenceSheetPrompt(getSeries(), getWork()); }
+  prompt.addEventListener('toggle', () => { if (prompt.open) refreshPrompt(); });
+
+  let saving = false;
+  let removal;
+  const urls = new Set();
+  function address(target) { return target === 'series' ? getSeries().id : row.id; }
+  function savedAt(target) { return commands.referenceImage(target, address(target)); }
+  function visibleSlots(work) {
+    if (!work || work.referenceMode === 'series') return ['series'];
+    return work.referenceMode === 'both' ? ['series', 'works'] : ['works'];
+  }
+  function draw() {
+    for (const url of urls) URL.revokeObjectURL(url);
+    urls.clear();
+    const work = getWork();
+    const slots = visibleSlots(work);
+    mainImage.replaceChildren(...slots.map((target, index) => imageControls(target, slots.length === 2 ? index + 1 : 0)));
+    const other = !isSeries && ['series', 'works'].find(target => !slots.includes(target));
+    alternate.replaceChildren(...(other ? [imageControls(other, null)] : []));
+    hint.textContent = work?.referenceMode === 'none' ? '今は制作に参照画像を使いません。使うときは詳細で変更できます。' : '';
+    hint.hidden = !hint.textContent;
+    refreshPrompt();
+    refreshRemove();
+  }
+  function imageControls(target, number) {
+    const controls = el('section');
+    const saved = savedAt(target);
+    const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' });
+    file.disabled = saving;
+    if (number) controls.append(el('h3', {}, '参照画像 ' + number));
+    if (number === null) controls.append(heading(target === 'series' ? 'シリーズ共通参照画像' : 'セット専用参照画像'));
+    if (saved) {
+      const url = commands.previewUrl(saved.original);
+      urls.add(url);
+      const viewer = el('dialog', { 'aria-label': '参照画像の拡大表示' },
+        button('拡大表示を閉じる', () => viewer.close()), el('img', { src: url, alt: '拡大した参照画像' }));
+      controls.append(el('img', { class: 'reference-thumbnail', src: url, alt: '登録された参照画像' }),
+        button('参照画像を拡大する', () => viewer.showModal()), viewer);
+      if (number === null) controls.append(removal === target ? actions(
+        note('登録済みの画像を削除します。'), button('参照画像を削除する', () => changeImage(target, null), 'danger'),
+        button('削除を取り消す', () => { removal = null; draw(); })) :
+        button('参照画像の削除を確認する', () => { removal = target; draw(); }));
+    } else controls.append(note('参照画像は登録されていません。'));
+    file.addEventListener('change', () => {
+      if (!file.files[0]) return;
+      if (!isSeries && saved && target === 'series' && !confirm('この画像を共有している作品にも差し替えが反映されます。続けますか？')) {
+        file.value = '';
+        return;
+      }
+      void changeImage(target, file.files[0]);
+    });
+    const label = saved ? '差し替える画像を選ぶ' : '登録する画像を選ぶ';
+    controls.append(labeled(number ? '参照画像 ' + number + ' — ' + label : label, file));
+    return controls;
+  }
+  async function changeImage(target, file) {
+    if (saving) return;
+    saving = true;
+    for (const input of [...mainImage.querySelectorAll('input'), ...alternate.querySelectorAll('input')]) input.disabled = true;
+    for (const field of details.querySelectorAll('select, textarea')) field.disabled = true;
+    message(box);
+    try {
+      await commands.saveReferenceImage(target, address(target), file);
+      removal = null;
+      result.textContent = file ? '参照画像を保存しました。' : '参照画像を削除しました。';
+      onChange();
+    } catch (error) { message(box, error); }
+    finally {
+      saving = false;
+      for (const field of details.querySelectorAll('select, textarea')) field.disabled = false;
+      if (mainImage.isConnected) draw();
+    }
+  }
   function update(key, value) {
+    if (saving) return;
     try {
       commands.editReferenceSettings(scope, row.id, key, value);
-      refreshUsage();
+      draw();
       onChange();
       result.textContent = '設定の変更を受け付けました。';
       message(box);
     } catch (error) { message(box, error); }
   }
-  function choice(label, key, options, help, fallback) {
+  function choice(label, key, options, fallback) {
     const control = select(label, key, options, row[key] ?? fallback);
     control.addEventListener('change', event => update(key, event.target.value));
-    return el('div', {}, control, note(help));
+    return control;
   }
 
   const character = el('textarea', { rows: '4' });
   character.value = row.characterDesign?.text ?? '';
   character.addEventListener('input', () => update('characterDesign', character.value));
-  const usage = note('');
-  const copyHint = note('');
-  function refreshUsage() {
-    const latest = isSeries ? null : commands.getWork(row.id);
-    copyHint.textContent = '相談文をChatGPTに貼り付けます。' + referenceRegistrationInstruction(isSeries ? row : series, latest);
-    if (isSeries) return;
-    usage.textContent = ['work', 'both'].includes(latest.referenceMode)
-      ? 'この作品セットだけで使う参照画像です。'
-      : 'この作品セットだけの登録欄です。現在の使用設定では使いません。';
-  }
-  refreshUsage();
-  const image = el('section');
-  const viewer = el('dialog', { 'aria-label': '参照画像の拡大表示' });
-  viewer.append(button('拡大表示を閉じる', () => viewer.close()));
-  let url;
-  let removal = false;
-  function display() {
-    if (url) URL.revokeObjectURL(url);
-    viewer.querySelector('img')?.remove();
-    image.replaceChildren();
-    const saved = commands.referenceImage(scope, row.id);
-    if (saved) {
-      url = commands.previewUrl(saved.original);
-      viewer.append(el('img', { src: url, alt: '拡大した参照画像' }));
-      image.append(el('img', { class: 'reference-thumbnail', src: url, alt: '登録された参照画像' }),
-        actions(button('参照画像を拡大する', () => viewer.showModal()),
-          button('参照画像の削除を確認する', () => { removal = true; display(); }, 'danger')));
-    } else {
-      image.append(note('参照画像は登録されていません。'));
-    }
-    if (saved && removal) {
-      image.append(note('この参照画像を端末から削除します。'), actions(
-        button('参照画像を削除する', event => changeImage(event.currentTarget, null), 'danger'),
-        button('削除を取り消す', () => { removal = false; display(); })));
-    }
-    const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' });
-    file.addEventListener('change', () => { if (file.files[0]) void changeImage(file, file.files[0]); });
-    image.append(labeled(saved ? '差し替える画像を選ぶ' : '登録する画像を選ぶ', file));
-  }
-  async function changeImage(control, file) {
-    for (const field of image.querySelectorAll('button, input')) field.disabled = true;
-    message(box);
-    result.textContent = file ? '画像を確認して保存しています…' : '参照画像を削除しています…';
-    try {
-      await commands.saveReferenceImage(scope, row.id, file);
-      removal = false;
-      result.textContent = file ? '参照画像を保存しました。' : '参照画像を削除しました。';
-      if (image.isConnected) { display(); onChange(); }
-    } catch (error) {
-      result.textContent = '';
-      message(box, error);
-      if (control.type === 'file') control.value = '';
-      for (const field of image.querySelectorAll('button, input')) field.disabled = false;
-    }
-  }
-  display();
-  const copyResult = el('p', { role: 'status' });
-  const copyFallback = el('textarea', { readonly: '', rows: '6', 'aria-label': '手動コピー用の参照画像の相談文' });
-  copyFallback.hidden = true;
-  const copy = button('参照画像の相談文をコピーする', async () => {
-    const latestSeries = commands.getSeries(isSeries ? row.id : series.id);
-    const work = isSeries ? null : commands.getWork(row.id);
-    const prompt = referenceSheetPrompt(latestSeries, work);
-    copyFallback.hidden = await copyText(prompt, copyResult);
-    if (!copyFallback.hidden) {
-      copyFallback.value = prompt;
-      copyFallback.focus();
-      copyFallback.select();
-    }
-  });
-  const registration = el('section', { id: 'reference-registration' },
-    heading(isSeries ? 'シリーズ共通参照画像' : 'セット専用参照画像'),
-    isSeries ? note('同じシリーズの複数セットで共有できます。') : usage,
-    image, copy, copyResult, copyFallback,
-    copyHint, viewer);
-  return card(heading(isSeries ? 'キャラクター・シリーズ参照画像' : '作品セットで中心に描くものと参照画像'),
+  const removePrimary = el('div');
+  const details = el('details', { id: 'reference-settings', ...(advancedOpen ? { open: '' } : {}) },
+    el('summary', {}, '参照画像の詳細設定'),
     isSeries ? labeled('キャラクター基本設計', character) : null,
     choice(isSeries ? 'シリーズで中心に描くもの' : '作品セットで中心に描くもの', 'protagonist',
-      isSeries ? seriesProtagonists : protagonists, isSeries ? '未設定でも各番号の設計やセットの設定で制作できます。' : 'シリーズ共通の設定を使うか、このセットの主役を選びます。', 'inherit'),
-    isSeries ? null : choice('使用する参照画像', 'referenceMode', workModes, '制作で参照する画像を作品セットごとに選びます。', 'none'),
-    choice('参照画像でそろえるもの', 'referenceRole', isSeries ? { '': '未設定', ...referenceRoles } : workReferenceRoles,
-      isSeries ? '未設定のまま継承すると画風をそろえます。' : 'シリーズ共通の設定を使うか、このセットでそろえる内容を選びます。', isSeries ? '' : 'style'),
-    registration, result, box);
+      isSeries ? seriesProtagonists : protagonists, 'inherit'),
+    isSeries ? null : choice('使用する参照画像', 'referenceMode', workModes, 'none'),
+    choice('参照画像でそろえるもの', 'referenceRole', isSeries ? { '': '未設定', ...referenceRoles } : workReferenceRoles, isSeries ? '' : 'style'),
+    note('表示中の画像を差し替えると、その画像を共有している作品にも反映されます。'),
+    removePrimary, alternate);
+  function refreshRemove() {
+    const slots = visibleSlots(getWork());
+    removePrimary.replaceChildren(...slots.flatMap((target, index) => {
+      if (!savedAt(target)) return [];
+      const name = '参照画像' + (slots.length === 2 ? ' ' + (index + 1) : '');
+      return removal === target ? [
+        note(name + 'を削除します。'), button(name + 'を削除する', () => changeImage(target, null), 'danger'),
+        button('削除を取り消す', () => { removal = null; refreshRemove(); })
+      ] : [button(name + 'の削除を確認する', () => { removal = target; refreshRemove(); })];
+    }));
+  }
+  details.addEventListener('toggle', () => { if (details.open) refreshRemove(); });
+  draw();
+  const panel = card(heading(isSeries ? '参照画像' : 'この作品の参照画像'), mainImage, hint,
+    actions(copy, el('a', { href: template, download: '参照画像の雛形.png', class: 'button' }, '雛形を保存する')),
+    note('雛形は必要に応じて、相談文と一緒にChatGPTへ添付できます。'),
+    prompt, details, result, box);
+  panel.id = 'reference-registration';
+  return panel;
 }

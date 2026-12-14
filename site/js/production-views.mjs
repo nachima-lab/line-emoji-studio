@@ -1,4 +1,4 @@
-import { referenceStatus } from './reference-views.mjs';
+import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
 import { batchCounts, batchFor, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
@@ -85,7 +85,7 @@ export function productionView(series, work, commands) {
       button('未登録の番号でバッチを組み直す', () => regroup()),
       button('今回の対象を1枚にまとめる', () => regroup(true)), result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
-    card(heading('参照画像の設定状況'), ...referenceStatus(series, work, commands)),
+    referenceSettings('works', work, commands, series),
     prompt,
     card(heading('生成した画像を取り込む'), note('複数の絵を1枚に並べた画像を、配置に沿って分けます。'),
       link('シート画像を分割して取り込む', routes.sheet(work), primary),

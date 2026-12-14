@@ -547,14 +547,7 @@ async function start() {
           views.el('h1', {}, 'ChatGPTで相談する'),
           consultationBox('設計を相談する', consultationPrompt('design', series, work)),
           views.el('a', { href: routes.import(work) }, 'ChatGPTの答えを取り込む'),
-          views.el('details', {}, views.el('summary', {}, '参照画像を相談する'),
-            consultationBox('参照画像の相談文', consultationPrompt('reference', series, work)),
-            ['series', 'both'].includes(work.referenceMode)
-              ? views.el('a', { href: routes.seriesReference(series), class: 'button' }, 'シリーズの参照画像欄へ') : null,
-            ['work', 'both'].includes(work.referenceMode)
-              ? views.el('a', { href: routes.workReference(work), class: 'button' }, 'セット専用参照画像の登録欄へ') : null,
-            !work.referenceMode || work.referenceMode === 'none'
-              ? views.el('a', { href: routes.workReferenceSettings(work) }, '使用する参照画像を選ぶ') : null),
+          views.el('a', { href: routes.workReference(work) }, 'この作品の参照画像を用意する'),
           views.el('p', {}, '直接入力する（予備）は作品セットの「各番号の設計」から開けます。'),
           views.el('a', { href: routes.export(work) }, '現在の設計をファイルにまとめる'),
           views.el('a', { href: routes.work(work) }, '作品セットに戻る')
@@ -579,7 +572,7 @@ async function start() {
         if (series?.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete, route.query === 'reference' || route.query === 'guide');
         break;
       case 'work':
-        if (validWork) content = views.workDetail(work, series, commands, ['guide', 'reference'].includes(route.query), route.confirmDelete);
+        if (validWork) content = views.workDetail(work, series, commands, route.query === 'guide', route.confirmDelete);
         break;
       case 'submission':
         if (validWork) content = submissionView(series, work, commands, runtime);

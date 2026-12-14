@@ -16,9 +16,8 @@ export function contextText(series, work, { includeDesign = true } = {}) {
 }
 
 export function consultationPrompt(kind, series, work) {
-  const task = kind === 'reference'
-    ? '参照画像を相談します。基本形、表情とポーズ、モチーフ、固定色、線と塗り、文字、避けたい表現から必要なことを決めます。最後に画像生成用の文章と、制作室に残す文章（キャラクター基本設計・シリーズの決めごと・参照画像の使い方）を別々に出してください。'
-    : work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
+  if (kind === 'reference') return referenceSheetPrompt(series, work);
+  const task = work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
       : 'シリーズの決めごとを相談します。最後に、シリーズ名を含む決めごとを上記の欄名ごとに「欄名：内容」の形式で出してください。';
   return [consultationRules, contextText(series, work), task].join('\n\n');
 }
@@ -33,11 +32,76 @@ export function referenceRegistrationInstruction(series, work) {
   }[mode];
 }
 
+const filled = value => {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/[\{｛](?:質感|色調|参照先|線|禁止事項|キャラクター造形)[\}｝]/g, '').trim();
+  return /^(?:該当なし|未設定|未入力|未定|なし|特になし)[。.]?$/.test(text) ? '' : text;
+};
+const distinct = values => [...new Set(values.map(filled).filter(Boolean))];
+
+function memoValue(lines, label) {
+  for (const line of lines) {
+    const match = line.match(/^\s*(?:[-・]\s*)?([^:：]+)[:：]\s*(.+)$/);
+    if (match && label.test(match[1].trim()) && filled(match[2])) return filled(match[2]);
+  }
+  return '';
+}
+
+function singleCharacter(lines) {
+  const counts = lines.flatMap(line => {
+    const count = line.match(/^\s*(?:[-・]\s*)?(?:登場キャラ(?:クター)?(?:の人数|数)?|キャラ(?:クター)?数)\s*[:：]\s*(\d+)\s*(?:人|体|匹|名)?\s*$/);
+    if (count) return [+count[1]];
+    if (/複数(?:の)?キャラ|(?:登場キャラ(?:クター)?(?:数|の人数)?|キャラ(?:クター)?数)\s*[:：]\s*複数|(?:登場|キャラ).*(?:2|２|二|ふたり)(?:人|体|匹)/.test(line)) return [2];
+    return /^(?:[-・]\s*)?単一キャラ(?:クター)?(?:作品)?[。]?$|(?:キャラクター|キャラ)(?:だけ|のみ)が登場|登場(?:キャラ(?:クター)?|人物)は(?:1|１|一)人(?:だけ|のみ)?[。]?$/.test(line.trim()) ? [1] : [];
+  });
+  return counts.length > 0 && counts.every(count => count === 1);
+}
+
 export function referenceSheetPrompt(series, work) {
-  return ['このシリーズで使う参照画像を1枚、画像として生成してください。',
-    contextText(series, work, { includeDesign: false }),
-    '画風（線・塗り）、配色、文字の見本、モチーフの見本を、見比べやすく並べた見本集にしてください。キャラクターの特徴をそろえる設定なら、顔・体形・特徴も見本に含めてください。各番号の完成した絵文字・スタンプの構図そのものは描かないでください。未入力の項目が制作に必要なら、画像を生成する前に確認してください。',
-    referenceRegistrationInstruction(series, work)].join('\n\n');
+  const settings = series.settings;
+  const workCharacter = filled(work?.characterDesign?.text);
+  const seriesCharacter = filled(series.characterDesign?.text);
+  const memo = distinct([workCharacter, seriesCharacter, settings.rules, settings.style, settings.composition])
+    .flatMap(text => text.normalize('NFKC').split(/\r?\n/));
+  const style = memoValue(memo, /^(?:画風|絵柄)$/) || settings.style;
+  const world = memoValue(memo, /^(?:世界観|雰囲気|テーマ)$/);
+  const notes = distinct([memoValue(memo, /^(?:補足|制作メモ)$/),
+    ...filled(settings.rules).split(/\r?\n/).filter(line => !/[:：]/.test(line))]);
+  const value = (label, alternatives = []) => memoValue(memo, label) || distinct(alternatives).join('／') || '未設定。生成前に相談して決める';
+  const protagonist = effectiveReference(series, work).protagonist.value;
+  const motifs = distinct((work?.designs ?? []).map(item => item.motif));
+  const prohibited = distinct([memoValue(memo, /^(?:禁止事項|禁止表現|NG(?:表現)?)$/), settings.ng, ...(work?.designs ?? []).map(item => item.ng)]);
+  const character = value(/^(?:キャラクター造形|キャラクター|造形)$/, [workCharacter || seriesCharacter]);
+  return ['参照画像を作ってください。目的は画風（質感・雰囲気・色感）を伝えることだけです。\nキャラクターの造形を固定するためのシートではありません。',
+    '【画風】',
+    '- 質感：' + value(/^質感$/, [settings.fill, style]),
+    '- 色調：' + value(/^(?:色調|配色|固定色|基準色)$/, [settings.color]),
+    '- 雰囲気の参照先：' + value(/^(?:雰囲気の参照先|参照先|参考)$/, [world]),
+    '- 線：' + value(/^(?:線|線の特徴)$/, [settings.line]),
+    ...(notes.length ? ['- 制作の補足：' + notes.join('／')] : []),
+    '- 未設定の項目を先に相談して確定し、合意後に生成する',
+    '【禁止事項】',
+    '- ' + (prohibited.join('／') || '作品固有の禁止事項は未設定。生成前に相談して決める'),
+    '- タイトル文字、装飾枠、説明文を入れない',
+    '- 特定のキャラクターを主役として大きく描かない',
+    '【配置】',
+    '- 白または生成りの背景に、画風が分かるモチーフを6〜8点、小さく並べる',
+    '- モチーフは作品の題材から選ぶ。作品：' + (filled(work?.name ?? settings.name) || '相談して決める') + (motifs.length ? '。題材：' + motifs.join('、') : ''),
+    '- 各モチーフは独立して描き、重ねない',
+    '【採用基準・生成前に確定】',
+    '- 画風（質感・色調・線）が指定どおりである',
+    '- 禁止事項に触れていない',
+    '- 上記を満たしたら採用します。生成後に基準を追加して「採用しない」とは言わないでください',
+    '- 不合格の場合は、どの基準に触れたかを1点だけ挙げ、その部分だけ直してください',
+    '- 全体の作り直しは禁止。再生成は最大2回まで',
+    ...(protagonist === 'character' && singleCharacter(memo) ? [
+      '', '※この作品はこのキャラクターだけが登場します',
+      '- キャラクター：' + character,
+      '- シートには正面・横向き・表情4種を、白背景に小さく並べる',
+      '- 三面図やポーズ集は作らない',
+      '- 画風は上記の指定どおり。キャラクターを現代のマスコット風に寄せない'
+    ] : []),
+    '', referenceRegistrationInstruction(series, work)].join('\n');
 }
 
 export function consultationBox(label, value) {
@@ -54,6 +118,7 @@ export function newSeriesPrompt(type) {
   return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。次の段階を順番に進め、各段階で私の確認を取ってから次へ進んでください。',
     '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）、シリーズ名の候補。',
     '②シリーズの決めごと：画風、線・塗り、色、文字の扱い、NGなど。シリーズで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。セットで使用する参照画像（使わない none／シリーズ共通 series／セット専用 work／両方 both）も確認してください。画像ファイルは制作室で登録します。',
+    '参照画像に使う質感・色調・雰囲気の参照先・禁止事項と、登場キャラクターの人数・造形も確認します。決まった内容は series.rules に「質感：…」「色調：…」「雰囲気の参照先：…」「禁止事項：…」「登場キャラ数：1」「キャラクター造形：…」のように項目ごとに改行して記録してください。人数は作品で実際に登場する全員を数え、未確定のものは推測しないでください。線は series.line に書いてください。',
     '③各番号の個別設計：文言、使用場面、描くもの・構図。',
     '全部決まったら「ではJSONで出しますか」と提案し、私が了承してから、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体を出してください。',
     'series に共通の全13項目と、合意した protagonist・referenceRole を書いてください。set に作品セット名 name、整数 count、referenceMode を書きます。set の protagonist・referenceRole は通常省略してシリーズの設定を使います。セット固有の変更が必要な場合だけ英字の具体値を書いてください。既存の個別設定からシリーズ共通に戻す場合は inherit を指定します。emojis は全番号分の配列です。番号は001から3桁文字列、文章の空欄は「該当なし」。以下は構造例です。',
