@@ -2,7 +2,12 @@ import { kinds, seriesFields, protagonists, referenceModes, referenceRoles, effe
 import { designLabels, designDocument } from './design.mjs';
 import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 
-export const consultationRules = 'まず決めるために必要なことを最大5つ質問してください。推測で埋めず、いきなり最終JSONや最終文案を出さないでください。複数案は2〜3個の選択肢・理由・注意点を示し、私が選んだ内容を確認してから最終出力してください。';
+export const consultationRules = '確認は大きな分岐だけに絞り、Yes/Noまたは2択で尋ねてください。回答済みのことは聞き直さず、こだわりのない項目は第一候補で進めてください。';
+const styleDecision = '最初に「画風は決まっていますか？」をYes/Noで確認してください。指定済みなら聞き直さず、その画風で進めます。未定なら、いきなり参照シートを作らず、同じ文言で画風の違う見本画像を2枚生成し、文言が未定なら「ありがとう」などを仮に使い、実物を見て選べるようにしてください。選んだ見本の画風でモチーフ違いを数点生成して並べ、参照画像にしてください。';
+const productionDecisions = '文字を入れるかなどの大きな分岐も、未回答のものだけYes/Noまたは2択で確認してください。';
+const workingNames = 'シリーズ名と作品名には内容が分かる作業名（例「昭和レトロ乙女・日常返事」）を自動で付けてください。「この作業名で進めます。分かりづらければ変えられます」と一度伝え、返答を待たずに進めます。正式タイトルは提出準備で決めます。';
+const batchDesign = '個別設計はまとめて進め、一覧を見せて最終確認を求めないでください。修正は画像を見てから行います。';
+
 export function contextText(series, work, { includeDesign = true } = {}) {
   const effective = effectiveReference(series, work);
   return [kinds[series.type], 'シリーズ — ' + series.settings.name,
@@ -19,7 +24,7 @@ export function consultationPrompt(kind, series, work) {
   if (kind === 'reference') return referenceSheetPrompt(series, work);
   const task = work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
       : 'シリーズの決めごとを相談します。最後に、シリーズ名を含む決めごとを上記の欄名ごとに「欄名：内容」の形式で出してください。';
-  return [consultationRules, contextText(series, work), task].join('\n\n');
+  return [consultationRules, styleDecision, productionDecisions, work ? '既存のシリーズ名と作品名は作業名として引き継ぎます。正式タイトルは提出準備で決めます。' : workingNames, batchDesign, contextText(series, work), task].join('\n\n');
 }
 
 export function referenceRegistrationInstruction(series, work) {
@@ -73,13 +78,14 @@ export function referenceSheetPrompt(series, work) {
   const prohibited = distinct([memoValue(memo, /^(?:禁止事項|禁止表現|NG(?:表現)?)$/), settings.ng, ...(work?.designs ?? []).map(item => item.ng)]);
   const character = value(/^(?:キャラクター造形|キャラクター|造形)$/, [workCharacter || seriesCharacter]);
   return ['参照画像を作ってください。目的は画風（質感・雰囲気・色感）を伝えることだけです。\nキャラクターの造形を固定するためのシートではありません。',
+    styleDecision,
     '【画風】',
     '- 質感：' + value(/^質感$/, [settings.fill, style]),
     '- 色調：' + value(/^(?:色調|配色|固定色|基準色)$/, [settings.color]),
     '- 雰囲気の参照先：' + value(/^(?:雰囲気の参照先|参照先|参考)$/, [world]),
     '- 線：' + value(/^(?:線|線の特徴)$/, [settings.line]),
     ...(notes.length ? ['- 制作の補足：' + notes.join('／')] : []),
-    '- 未設定の項目を先に相談して確定し、合意後に生成する',
+    '- 未設定の項目のうち画風の方向を左右する点だけ確かめ、こだわりがなければ第一候補で進める',
     '【禁止事項】',
     '- ' + (prohibited.join('／') || '作品固有の禁止事項は未設定。生成前に相談して決める'),
     '- タイトル文字、装飾枠、説明文を入れない',
@@ -115,17 +121,31 @@ export function consultationBox(label, value) {
 }
 
 export function newSeriesPrompt(type) {
-  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。次の段階を順番に進め、各段階で私の確認を取ってから次へ進んでください。',
-    '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）、シリーズ名の候補。',
-    '②シリーズの決めごと：画風、線・塗り、色、文字の扱い、NGなど。シリーズで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。セットで使用する参照画像（使わない none／シリーズ共通 series／セット専用 work／両方 both）も確認してください。画像ファイルは制作室で登録します。',
-    '参照画像に使う質感・色調・雰囲気の参照先・禁止事項と、登場キャラクターの人数・造形も確認します。決まった内容は series.rules に「質感：…」「色調：…」「雰囲気の参照先：…」「禁止事項：…」「登場キャラ数：1」「キャラクター造形：…」のように項目ごとに改行して記録してください。人数は作品で実際に登場する全員を数え、未確定のものは推測しないでください。線は series.line に書いてください。',
+  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。', styleDecision, productionDecisions, workingNames,
+    '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）。',
+    '②シリーズの決めごと：画風、線・塗り、色、文字の扱い、NGなど。シリーズで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。セットで使用する参照画像（使わない none／シリーズ共通 series／セット専用 work／両方 both）は、希望があれば反映し、こだわりがなければ第一候補で進めます。画像ファイルは制作室で登録します。',
+    '参照画像に使う質感・色調・雰囲気の参照先・禁止事項と、登場キャラクターの人数・造形は、決まっている範囲で記録します。決まった内容は series.rules に「質感：…」「色調：…」「雰囲気の参照先：…」「禁止事項：…」「登場キャラ数：1」「キャラクター造形：…」のように項目ごとに改行して記録してください。人数は作品で実際に登場する全員を数え、未確定のものは推測しないでください。線は series.line に書いてください。',
     '③各番号の個別設計：文言、使用場面、描くもの・構図。',
-    '全部決まったら「ではJSONで出しますか」と提案し、私が了承してから、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体を出してください。',
+    batchDesign,
+    '大きな分岐が決まったら、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体をまとめて出してください。出力前の追加確認は不要です。',
     'series に共通の全13項目と、合意した protagonist・referenceRole を書いてください。set に作品セット名 name、整数 count、referenceMode を書きます。set の protagonist・referenceRole は通常省略してシリーズの設定を使います。セット固有の変更が必要な場合だけ英字の具体値を書いてください。既存の個別設定からシリーズ共通に戻す場合は inherit を指定します。emojis は全番号分の配列です。番号は001から3桁文字列、文章の空欄は「該当なし」。以下は構造例です。',
     JSON.stringify({ series: { ...Object.fromEntries(Object.entries(seriesFields).map(([key,label]) => [key,label])),
       protagonist: 'character', referenceRole: 'character' },
       set: { name: '作品セット名', count: type === 'emoji' ? 24 : 8, referenceMode: 'work' },
       emojis: [{ number: '001', ...Object.fromEntries(designFields.map(key => [key,designLabels[key]])) }] }, null, 2)].join('\n\n');
+}
+
+export function restylePrompt(work) {
+  const rows = work.designs.flatMap(item => {
+    const fields = [item.phrase, item.usageScene, item.composition].map(value => value ?? '');
+    if (!fields.some(filled)) return [];
+    return [JSON.stringify({ 番号: item.number, 文言: fields[0], 使用場面: fields[1], 構図: fields[2] })];
+  });
+  return ['今の作品の文言・使用場面・構図を引き継ぎ、別の画風の新しい作品を作ります。記入済みの文言は原文どおり使い、一覧を貼り直すよう求めないでください。空欄や未着手の番号は、企画に沿って第一候補で補ってください。',
+    '既存作品を上書きせず、新規作品として取り込める設計JSONを出してください。既存の画像と旧画風の参照画像は引き継ぎません。出力したJSONは制作室の新規作成画面にある「ChatGPTの答えを取り込む」から取り込むよう案内してください。',
+    '元の作品：' + work.name, '作品の個数：' + work.count + '個。構造例の個数ではなく、この個数を使ってください。',
+    '記入済みの個別設計（1行1件）', rows.length ? rows.join('\n') : 'まだ記入済みの個別設計はありません。文言の方向だけ確認して進めてください。',
+    newSeriesPrompt(work.type)].join('\n\n');
 }
 
 export function revisionPrompt(series, work, item, result) {

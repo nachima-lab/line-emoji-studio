@@ -232,7 +232,7 @@ test('Phase 4の控えから相談・4言語取込・申請予定・提出用ZIP
     new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await page.getByRole('link', {name:'ChatGPTで相談する', exact:true}).click();
-  await expect(page.getByLabel('相談文の全文').first()).toHaveValue(/最大5つ[\s\S]*Phase 4検証スタンプ/);
+  await expect(page.getByLabel('相談文の全文').first()).toHaveValue(/Yes\/No[\s\S]*Phase 4検証スタンプ/);
   await page.getByRole('link', { name: 'この作品の参照画像を用意する' }).click();
   await openPanel(page, 'コピーする相談文を確認する');
   await expect(page.getByLabel('参照画像の相談文の全文')).toHaveValue(/画風（質感・雰囲気・色感）/);

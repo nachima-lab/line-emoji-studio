@@ -10,7 +10,7 @@ test('相談の進め方と作品の情報を埋め込み、種別ごとの4言�
     const work = createWork(series, { name: '試作', count: type === 'emoji' ? 24 : 8 });
     work.designs[0].phrase = 'おはよう';
     for (const text of [consultationPrompt('design', series, work), listingPrompt(series, work)]) {
-      for (const term of ['最大5つ', '選択肢', '確認してから', '鳥シリーズ', '試作', 'おはよう']) assert.ok(text.includes(term), term);
+      for (const term of ['Yes/No', '第一候補', '鳥シリーズ', '試作', 'おはよう']) assert.ok(text.includes(term), term);
     }
     const text = listingPrompt(series, work);
     for (const term of ['日本語・英語・タイ語・繁体字', 'Muse用一括コピー', '実測・照合', '実文字数80以内', '繁体字すべて、半角換算（半角1・全角2）でタイトル40以内、説明文160以内']) assert.ok(text.includes(term), term);
@@ -114,4 +114,37 @@ test('既存の画風・世界観・固定色・補足を使い、未設定と�
   for (const value of ['質感：水彩', '色調：藍色と生成り', '雰囲気の参照先：雨上がりの森', '制作の補足：紙の白さを残す',
     '線：未設定。生成前に相談して決める', '作品固有の禁止事項は未設定。生成前に相談して決める']) assert.ok(text.includes(value), value);
   assert.doesNotMatch(text, /[{｛][^}｝]+[}｝]/);
+});
+
+test('企画相談は実物で画風を選び、作業名と一括設計で進め、提出準備で正式タイトルを決める', async () => {
+  const { newSeriesPrompt } = await import('../site/js/consultation.mjs');
+  const series = createSeries('sticker', { name: '作業名' });
+  const work = createWork(series, { name: '日常返事', count: 8 });
+  for (const prompt of [newSeriesPrompt('sticker'), consultationPrompt('design', series, work)]) {
+    assert.match(prompt, /画風は決まっていますか.*同じ文言.*見本画像を2枚.*選んだ見本.*モチーフ違い/);
+    assert.doesNotMatch(prompt, /単発かシリーズか/);
+    assert.match(prompt, /大きな分岐だけ.*Yes\/Noまたは2択/);
+    assert.match(prompt, /一覧を見せて最終確認を求めない.*画像を見てから/);
+  }
+  assert.match(newSeriesPrompt('sticker'), /作業名.*自動で付けて.*一度伝え、返答を待たず/);
+  assert.match(listingPrompt(series, work), /正式タイトルを決める.*販売タイトルと説明文を一緒に/);
+});
+
+test('別画風の相談文は途中の個別設計を読み取り専用で含め、未記入の番号を補える', async () => {
+  const { restylePrompt } = await import('../site/js/consultation.mjs');
+  const series = createSeries('sticker', { name: '既存' });
+  const work = createWork(series, { name: '返事', count: 16 });
+  work.designs[1].phrase = 'ありがとう\nまたね';
+  work.designs[1].usageScene = 'お礼';
+  work.designs[1].composition = '手を振る';
+  const before = structuredClone(work);
+  const prompt = restylePrompt(work);
+  assert.match(prompt, /作品の個数：16個/);
+  assert.match(prompt, /既存作品を上書きせず、新規作品として取り込める設計JSON/);
+  assert.match(prompt, /既存の画像と旧画風の参照画像は引き継ぎません/);
+  assert.match(prompt, /空欄や未着手の番号/);
+  const line = prompt.split('\n').find(line => line.startsWith('{"番号"'));
+  assert.deepEqual(JSON.parse(line), { 番号: '002', 文言: 'ありがとう\nまたね', 使用場面: 'お礼', 構図: '手を振る' });
+  assert.equal(prompt.split('\n').filter(line => line.startsWith('{"番号"')).length, 1);
+  assert.deepEqual(work, before);
 });

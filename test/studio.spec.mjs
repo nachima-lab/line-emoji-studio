@@ -650,3 +650,21 @@ test('旧JSONのセット設定は初回に反映し、シリーズ共通への�
   await expect(page.getByLabel('シリーズで中心に描くもの')).toHaveValue('inherit');
   await expect(page.getByRole('combobox', { name: '参照画像でそろえるもの', exact: true })).toHaveValue('character');
 });
+
+test('途中の作品から別画風の相談文を1タップでコピーできる', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async value => { window.restyleCopied = value; } }
+  }));
+  await addSeries(page, 'スタンプ');
+  await addWork(page);
+  await openPanel(page, '各番号の設計を開く');
+  await page.getByRole('link', { name: /001 の設計を編集/ }).click();
+  await page.getByLabel('文言', { exact: true }).fill('ありがとう');
+  await page.getByLabel('使用場面', { exact: true }).fill('お礼');
+  await page.getByLabel('構図', { exact: true }).fill('手を振る');
+  await page.getByRole('link', { name: '作品セットに戻る' }).click();
+  const copy = page.getByRole('button', { name: 'この文言で別画風の相談文をコピー', exact: true });
+  await expect(copy).toHaveCount(1);
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => window.restyleCopied)).toContain('{"番号":"001","文言":"ありがとう","使用場面":"お礼","構図":"手を振る"}');
+});

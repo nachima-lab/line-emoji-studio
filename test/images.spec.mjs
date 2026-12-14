@@ -270,7 +270,7 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   await openPanel(page, 'ChatGPTで相談して決める');
   await expect(page.getByLabel('シリーズ名', { exact: true })).toHaveValue('');
   await page.getByRole('button', { name: '相談文をコピーする' }).click();
-  await expect.poll(() => page.evaluate(() => window.copied)).toMatch(/①企画の方向[\s\S]*②シリーズの決めごと[\s\S]*③各番号の個別設計[\s\S]*ではJSONで出しますか/);
+  await expect.poll(() => page.evaluate(() => window.copied)).toMatch(/①企画の方向[\s\S]*②シリーズの決めごと[\s\S]*③各番号の個別設計[\s\S]*出力前の追加確認は不要/);
   const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
   data.set.count = 40;
   data.emojis = Array.from({ length: 40 }, (_, i) => ({ ...data.emojis[i % 8], number: String(i + 1).padStart(3, '0') }));

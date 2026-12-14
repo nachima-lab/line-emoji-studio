@@ -1,13 +1,13 @@
 import { parseSeriesPaste } from './design.mjs';
 import { letteringHint, letteringLabel } from './lettering-view.mjs';
-import { consultationBox, consultationPrompt, newSeriesPrompt } from './consultation.mjs';
+import { consultationBox, consultationPrompt, newSeriesPrompt, restylePrompt } from './consultation.mjs';
 import { seriesFields, kinds, specs, statuses, protagonists, referenceModes, workReferenceRoles } from './model.mjs';
 import { imageCounts } from './production.mjs';
 import { routes } from './router.mjs';
 import { seriesPaste, designList } from './design-views.mjs';
 import { referenceSettings } from './reference-views.mjs';
 
-import { el, link, button, title, heading, note, card, actions, labeled, errorBox, message, primary, select, formFields } from './ui.mjs';
+import { el, link, button, title, heading, note, card, actions, labeled, errorBox, message, primary, select, formFields, copyText } from './ui.mjs';
 export { el } from './ui.mjs';
 const normalize = value => value.normalize('NFKC').toLocaleLowerCase().trim();
 const localizedTime = iso => new Date(iso).toLocaleString('ja-JP');
@@ -278,6 +278,13 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
     ...[['設計をChatGPTで相談する', routes.consult(work)], ['画像制作・画像を取り込む', routes.production(work)],
       ['画像確認・完成イメージを見る', routes.review(work)], ['提出準備・最終チェックとZIP', routes.submission(work)],
       ['公開情報・販売情報を編集', routes.publication(work)]].map(([label, href]) => el('li', {}, link(label, href)))));
+  const restyleStatus = el('span', { role: 'status' });
+  const restyleFallback = el('textarea', { hidden: '', readonly: '', rows: 6, 'aria-label': '別画風の相談文の全文' });
+  const restyleCopy = button('この文言で別画風の相談文をコピー', async () => {
+    restyleFallback.value = restylePrompt(commands.getWork(work.id));
+    restyleFallback.hidden = await copyText(restyleFallback.value, restyleStatus);
+    if (!restyleFallback.hidden) { restyleFallback.focus(); restyleFallback.select(); }
+  });
   return [title(work.name), guideOpen ? note('参照画像を登録する欄を開きました。') : null, card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     stateLabel, el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
     note('設計は各番号の作り方（文言・モチーフ・構図など）です。'),
@@ -287,7 +294,7 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
       ? link('続きから再開（' + work.lastImageNumber + '）', routes.image(work, work.lastImageNumber)) : null,
       link('画像一覧を開く', routes.review(work)), link(letteringLabel, routes.lettering(work), 'button')), note(letteringHint),
     actions(link('ChatGPTの答えを取り込む', routes.import(work)),
-      link('設計JSONを書き出す', routes.export(work))),
+      link('設計JSONを書き出す', routes.export(work)), restyleCopy, restyleStatus), restyleFallback,
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
     referenceSettings('works', work, commands, series, undefined, guideOpen),
     el('details', {}, el('summary', {}, '作品の状態と申請予定日を変更する'), state, labeled('申請予定日', date), link('申請予定を見る', routes.schedule)),
