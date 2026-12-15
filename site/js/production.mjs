@@ -68,9 +68,10 @@ const textDirections = {
 export function imagePrompt(series, work, numbers, layout, corrections = false) {
   const { protagonist, referenceRole, referenceMode } = effectiveReference(series, work);
   const multiple = hasMultipleCharacters(series, work);
+  const fixedCharacter = !multiple && referenceRole.value === 'character';
   const reference = referenceMode === 'none' ? '参照画像は使用しません。'
     : '指定の参照画像（' + ({ series: 'シリーズ共通', work: 'セット専用', both: 'シリーズ共通とセット専用' }[referenceMode] ?? '共通') +
-      '）を別途添付します。' + (!multiple && referenceRole.value === 'character' ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
+      '）を別途添付します。' + (fixedCharacter ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
   const header = [corrections ? '次の番号の画像を作り直してください。' : 'LINE用の画像を生成してください。',
     layout.cols + '列×' + layout.rows + '行。左上から右へ、次の行へ進み、指定番号の順に配置してください。',
     '背景は全面同じ色（白または透明）にしてください。各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
@@ -78,6 +79,12 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
     '主役 — ' + (protagonists[protagonist.value] ?? '各番号の設計に従う'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
     ...Object.entries(seriesFields).filter(([key]) => key !== 'name' || series.settings.name).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
   if (multiple) header.push('各セルは別人として描いてください。同一人物の髪型・服装違いにしないでください。顔の輪郭、目鼻の配置、眉の形、口の大きさをセルごとに大きく変えてください。参照画像は質感・色・線・印刷感の基準であり、人物の同一性は引き継がないでください。');
+  if (referenceMode !== 'none') {
+    const referenceScope = fixedCharacter
+      ? '画風の参照範囲は質感・色・線・印刷感です。'
+      : '参照するのは画風（質感・色・線・印刷感）だけです。';
+    header.push(referenceScope + '顔の向き・視線・首の角度・ポーズは、参照画像ではなく各番号の指定を優先してください。参照画像の人物の向きや視線を全セルに繰り返さないでください。');
+  }
   const items = numbers.map(number => work.designs.find(row => row.number === number));
   if (items.some(item => item?.textMode)) header.push('番号ごとの文字の扱いは、共通設定や文字欄に優先します。');
   return [...header, ...items.map(item => {

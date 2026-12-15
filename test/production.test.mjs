@@ -185,10 +185,19 @@ test('明記された複数の登場人物だけに別人指示を出し、参�
     assert.match(text, /各セルは別人として描いてください/);
     assert.match(text, /質感・色・線・印刷感の基準であり、人物の同一性は引き継がない/);
     assert.doesNotMatch(text, /キャラクターの特徴を固定してください/);
+    assert.match(text, /各セルは別人[^\n]*\n参照するのは画風（質感・色・線・印刷感）だけです。顔の向き・視線・首の角度・ポーズは、参照画像ではなく各番号の指定を優先/);
   }
   work.characterDesign = { text: '登場キャラ数：１' };
   assert.doesNotMatch(prompt(), /各セルは別人/);
   assert.match(prompt(), /キャラクターの特徴を固定してください/);
+  for (const mode of ['work', 'series', 'both']) {
+    work.referenceMode = mode;
+    assert.match(prompt(), /顔の向き・視線・首の角度・ポーズは、参照画像ではなく各番号の指定を優先/);
+    assert.match(prompt(), /参照画像の人物の向きや視線を全セルに繰り返さない/);
+  }
+  work.referenceMode = 'none';
+  assert.doesNotMatch(prompt(), /首の角度|参照画像の人物の向き/);
+  work.referenceMode = 'work';
   work.characterDesign = {};
   series.settings.rules = '登場人物の構成：成人女性のみ';
   assert.doesNotMatch(prompt(), /各セルは別人/);
