@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { createSeries, createWork } from '../site/js/model.mjs';
-import { parseDesign, previewDesign, applyDesign, appendDesignChange, designDocument, parseSeriesPaste } from '../site/js/design.mjs';
+import { parseDesign, previewDesign, defaultImportSelection, applyDesign, appendDesignChange, designDocument, parseSeriesPaste } from '../site/js/design.mjs';
 import { inspectBackup } from '../site/js/backup.mjs';
 
 const fixture = (type = 'sticker', count = 8) => {
@@ -207,11 +207,22 @@ test('再取込は選択番号と共通設定だけを更新し、画像・文�
   data.emojis[1].phrase = '保持する文言';
   data.series.style = '反映する画風';
   data.series.rules = '保持する共通ルール';
+  data.series.name = '別のシリーズ名';
+  data.set.name = '別の作品名';
+  data.emojis.push(designDocument(series, work, new Set(['003'])).emojis[0]);
   const plan = previewDesign(JSON.stringify(data), series, work);
-  const retained = applyDesign(plan, new Set(['series:style', 'series:rules']), new Set(), new Set());
-  assert.equal(retained.series, series);
-  assert.equal(retained.work, work);
-  const { series: updatedSeries, work: updated } = applyDesign(plan, new Set(['series:rules']), new Set(), new Set(['001']));
+  const { keeps, selectedNumbers } = defaultImportSelection(plan, true);
+  assert.deepEqual([...keeps], ['series:name', 'set:name']);
+  assert.deepEqual([...selectedNumbers], ['001', '002']);
+  const defaults = applyDesign(plan, keeps, new Set(), selectedNumbers);
+  assert.equal(defaults.series.settings.name, series.settings.name);
+  assert.equal(defaults.work.name, work.name);
+  assert.equal(defaults.series.settings.rules, data.series.rules);
+  assert.equal(defaults.work.designs[1].phrase, data.emojis[1].phrase);
+  assert.equal(defaults.work.designs[2], work.designs[2]);
+  keeps.add('series:rules');
+  selectedNumbers.delete('002');
+  const { series: updatedSeries, work: updated } = applyDesign(plan, keeps, new Set(), selectedNumbers);
   assert.equal(updatedSeries.settings.style, '反映する画風');
   assert.equal(updatedSeries.settings.rules, series.settings.rules);
   assert.equal(updatedSeries.imageIds, series.imageIds);

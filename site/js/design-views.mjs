@@ -1,5 +1,5 @@
 import { seriesFields, designFields, uuid, textModes, letteringMark } from './model.mjs';
-import { designLabels, designDocument, differences, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
+import { designLabels, designDocument, differences, defaultImportSelection, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, formFields, copyText } from './ui.mjs';
 
@@ -183,16 +183,8 @@ export function importView(work, commands, targetNumber) {
         plan.setChanges = [];
         plan.sharedCandidates = [];
       }
-      const keeps = new Set();
-      if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
-      if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
+      const { keeps, selectedNumbers } = defaultImportSelection(plan, updating);
       const namesDiffer = keeps.size > 0;
-      const selectedNumbers = updating ? new Set() : undefined;
-      if (updating) {
-        for (const [group, changes] of [['series', plan.seriesChanges], ['set', plan.setChanges]]) {
-          for (const { key } of changes) keeps.add(group + ':' + key);
-        }
-      }
       const seriesChoices = plan.seriesChanges.length
         ? card(heading(plan.series.settings.name ? 'シリーズの決めごとの差分' : '作品の決めごととの差分'),
           plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
@@ -231,24 +223,30 @@ export function importView(work, commands, targetNumber) {
         } catch (error) { message(box, error); }
         finally { target.disabled = field.disabled = file.disabled = check.disabled = false; }
       }, 'primary');
+      const numberDiffs = plan.groups.map(group => {
+        const details = el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'));
+        if (!group.changes.length) details.append(note('入力欄の差分はありません。'));
+        else if (updating) {
+          const toggle = el('input', { type: 'checkbox', onchange: event => {
+            if (event.target.checked) selectedNumbers.add(group.number);
+            else selectedNumbers.delete(group.number);
+          } });
+          toggle.checked = selectedNumbers.has(group.number);
+          details.append(labeled(group.number + ' の設計を反映する', toggle),
+            el('ul', { class: 'stack' }, group.changes.map(change => changeItem(change, designLabels, { textMode: textModes }))));
+        } else details.append(choices(group.changes, group.number, designLabels, keeps, { textMode: textModes }));
+        return details;
+      });
+      const diffs = [seriesChoices, setChoices, sharedChoices, ...numberDiffs].filter(Boolean);
       preview.append(heading('取込確認'), note([plan.series.settings.name, plan.work.name].filter(Boolean).join(' › ') + '・' + work.count + '個'),
-        note(updating ? '反映する番号と共通設定を選んでください。初期状態では現在の内容を保持します。'
+        note(updating ? '差分は初期状態ですべて反映します。外したい項目がある場合は差分一覧を開いてください。'
           : plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
-        namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null,
-        seriesChoices ?? '', setChoices ?? '', sharedChoices,
-        ...plan.groups.map(group => {
-          const details = el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'));
-          if (!group.changes.length) details.append(note('入力欄の差分はありません。'));
-          else if (updating) {
-            const toggle = el('input', { type: 'checkbox', onchange: event => {
-              if (event.target.checked) selectedNumbers.add(group.number);
-              else selectedNumbers.delete(group.number);
-            } });
-            details.append(labeled(group.number + ' の設計を反映する', toggle),
-              el('ul', { class: 'stack' }, group.changes.map(change => changeItem(change, designLabels, { textMode: textModes }))));
-          } else details.append(choices(group.changes, group.number, designLabels, keeps, { textMode: textModes }));
-          return details;
-        }), confirm);
+        namesDiffer ? note('名前は初期状態で現在の名前を保持します。') : '',
+        ...(updating ? [
+          el('div', { class: 'import-confirm-actions' }, confirm),
+          el('details', {}, el('summary', {}, '差分一覧を開く'), ...diffs)
+        ] : [...diffs, confirm]));
+      if (updating) confirm.focus();
     } catch (error) { message(box, error); }
   }
   return [pageTitle, card(

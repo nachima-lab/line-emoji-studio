@@ -89,6 +89,13 @@ dd { margin: 0; }
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.import-confirm-actions {
+  position: sticky;
+  top: calc(env(safe-area-inset-top) + 2.75rem);
+  z-index: 1;
+  padding-block: .35rem;
+  background: var(--page);
+}
 input, textarea, select { scroll-margin-block-start: 6rem; }
 input[type="checkbox"] { display: inline-block; width: 24px; min-height: 24px; accent-color: var(--accent); }
 label:has(input[type="checkbox"]) { display: flex; align-items: center; min-height: 44px; }

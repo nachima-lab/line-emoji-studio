@@ -162,6 +162,16 @@ export function previewDesign(text, series, work, { offerShared = false } = {}) 
   };
 }
 
+export function defaultImportSelection(plan, reimport) {
+  const keeps = new Set();
+  if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
+  if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
+  const selectedNumbers = reimport
+    ? new Set(plan.groups.filter(group => group.changes.length).map(group => group.number))
+    : undefined;
+  return { keeps, selectedNumbers };
+}
+
 export function applyDesign(plan, keeps, shared = new Set(), selectedNumbers) {
   const accepted = (changes, group) => Object.fromEntries(changes
     .filter(change => !keeps.has(group + ':' + change.key)).map(change => [change.key, change.to]));
