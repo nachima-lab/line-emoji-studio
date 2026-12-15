@@ -194,7 +194,8 @@ test('明記された複数の登場人物だけに別人指示を出し、参�
   assert.doesNotMatch(prompt(), /各セルは別人/);
   series.settings.rules = '登場キャラ数：３人';
   assert.match(prompt(), /各セルは別人/);
-  series.settings.rules = '';
   series.characterDesign.text = '登場人物の人数：2人';
+  assert.doesNotMatch(prompt(), /各セルは別人/);
+  series.settings.rules = '';
   assert.match(prompt(), /各セルは別人/);
 });

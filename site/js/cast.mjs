@@ -8,16 +8,20 @@ const single = /^(?:単一(?:(?:の)?キャラ(?:クター)?(?:作品)?)?|同一
 export function hasMultipleCharacters(series, work) {
   const memos = [series.settings.rules, series.characterDesign?.text, work?.characterDesign?.text];
   const evidence = new Set();
+  const exactCounts = new Set();
   for (const memo of memos) {
     for (const raw of (memo ?? '').normalize('NFKC').split(/\r?\n/)) {
       const line = raw.trim();
       const matched = line.match(declaration);
       const value = matched?.[2] ?? line;
       const count = matched && value.match(quantity);
-      if (count) evidence.add(Number(count[1]) > 1);
-      else if (multiple.test(value) || (matched && /^複数[。.]?$/.test(value))) evidence.add(true);
+      if (count) {
+        const size = Number(count[1]);
+        exactCounts.add(size);
+        evidence.add(size > 1);
+      } else if (multiple.test(value) || (matched && /^複数[。.]?$/.test(value))) evidence.add(true);
       else if (single.test(value)) evidence.add(false);
     }
   }
-  return evidence.size === 1 && evidence.has(true);
+  return exactCounts.size <= 1 && evidence.size === 1 && evidence.has(true);
 }
