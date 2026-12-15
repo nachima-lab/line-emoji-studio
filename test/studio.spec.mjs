@@ -1,3 +1,4 @@
+import { persistentTest as referenceTest } from './fixtures/persistent-page.mjs';
 import { seedSeries } from './fixtures/seed-series.mjs';
 import { test, expect, chromium, webkit } from 'playwright/test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
@@ -322,23 +323,6 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   expect(manifest.work.designs[0].history.map(entry => entry.source)).toEqual(['manual', 'manual', 'manual', 'import']);
 });
 
-// WebKit's ephemeral Linux test context cannot persist IndexedDB Blobs. A fresh
-// persistent profile exercises the same storage mode as a normal Safari tab.
-const referenceTest = test.extend({
-  page: async ({ browserName, page }, use, info) => {
-    if (browserName !== 'webkit') return use(page);
-    const profile = await mkdtemp(join(tmpdir(), 'line-studio-reference-'));
-    const { baseURL, viewport, isMobile, hasTouch, userAgent } = info.project.use;
-    let context;
-    try {
-      context = await webkit.launchPersistentContext(profile, { baseURL, viewport, isMobile, hasTouch, userAgent });
-      await use(context.pages()[0]);
-    } finally {
-      await context?.close();
-      await rm(profile, { recursive: true, force: true });
-    }
-  }
-});
 referenceTest('シリーズ貼り付け・参照画像CRUD・設定と画像のZIP互換', async ({ page }) => {
   await seedSeries(page, 'sticker', { name: '検証シリーズ', style: '初期設定' });
   await openPanel(page, '決めごとを開く');

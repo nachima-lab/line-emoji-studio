@@ -1,3 +1,4 @@
+import { persistentTest } from './fixtures/persistent-page.mjs';
 import { test, expect } from 'playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -20,8 +21,8 @@ test('単発の手入力はシリーズを作らず、先頭のボタンで設�
   await expect(page.getByLabel('相談文の全文')).toHaveValue(/series.name は省略/);
 });
 
-test('単発JSON・文字区分・シリーズ化・正式タイトルをモバイル幅で確認する', async ({ page }) => {
-  test.setTimeout(60000);
+persistentTest('単発JSON・文字区分・シリーズ化・正式タイトルをモバイル幅で確認する', async ({ page }) => {
+  persistentTest.setTimeout(60000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: async text => { window.copied = text; } }
