@@ -2,7 +2,7 @@ import { validCompositionScale } from './production.mjs';
 import { customFontId, formats, fontPath, checkFontBytes } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
 import {
-  schemaVersion, specs, statuses, protagonists, referenceModes, workReferenceRoles, designFields,
+  schemaVersion, specs, statuses, protagonists, referenceModes, workReferenceRoles, designFields, textModes,
   validateSettings, requireValue, uuid, now
 } from './model.mjs';
 
@@ -23,7 +23,7 @@ export function validateManifest(data) {
     requireValue(validId(item.id) && enumValue(specs, item.type) && strings(item, ['createdAt', 'updatedAt'])
       && Array.isArray(item.imageIds) && unique(item.imageIds) && record(item.characterDesign), 'シリーズまたは作品の管理情報が不正です。');
   }
-  validateSettings(series.settings);
+  validateSettings(series.settings, { allowUnnamed: series.settings?.name === '' });
   validateTextPresets(series.textPresets);
   validateRecentTextColors(series.recentTextColors);
   validateRecentTextColors(series.recentOutlineColors);
@@ -69,6 +69,8 @@ export function validateManifest(data) {
       && typeof design.noText === 'boolean' && ['one', 'two', 'none'].includes(design.textLayout)
       && Array.isArray(design.textLines) && design.textLines.every(line => typeof line === 'string')
       && record(design.priorityDetail) && Array.isArray(design.history), '個別設計の欄または履歴が不正です。');
+    requireValue(design.textMode === undefined || (typeof design.textMode === 'string' && enumValue(textModes, design.textMode)),
+      '個別設計の文字の扱いが不正です。');
     requireValue(design.imageId === null || (byId.get(design.imageId)?.workId === work.id
       && byId.get(design.imageId).role === 'original'), '個別設計の画像参照が不正です。');
     validateTextParts(design.imageProduction?.settings?.textParts);

@@ -1,4 +1,4 @@
-import { createImage, designFields, now, protagonists, effectiveReference, requireValue, seriesFields } from './model.mjs';
+import { createImage, designFields, now, protagonists, effectiveReference, letteringMark, requireValue, seriesFields } from './model.mjs';
 import { designLabels } from './design.mjs';
 
 export const reviewLabels = { pending: '未確認', ok: 'OK', fix: '要修正' };
@@ -59,6 +59,11 @@ export function automaticShrink(type, result) {
   return Math.max(.2, (Math.floor(100 * Math.min(...limits)) - 1) / 100);
 }
 
+const textDirections = {
+  ai: '指定の文言を画像内に正確に描いてください。',
+  none: '文字は描かず、表情や構図で表現してください。',
+  manual: '文字は描かず、後から文字を入れる位置に十分な余白を残してください。★は目印です。画像には描かないでください。'
+};
 export function imagePrompt(series, work, numbers, layout, corrections = false) {
   const { protagonist, referenceRole, referenceMode } = effectiveReference(series, work);
   const reference = referenceMode === 'none' ? '参照画像は使用しません。'
@@ -69,13 +74,14 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
     '背景は全面同じ色（白または透明）にしてください。各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
     work.type === 'emoji' ? '絵文字は余白なし寄りで、セルの画像いっぱいに描いてください。' : 'スタンプは周囲に約10pxの余白を空けてください。',
     '主役 — ' + (protagonists[protagonist.value] ?? '各番号の設計に従う'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
-    ...Object.entries(seriesFields).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
-  return [...header, ...numbers.map(number => {
-    const item = work.designs.find(row => row.number === number);
+    ...Object.entries(seriesFields).filter(([key]) => key !== 'name' || series.settings.name).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
+  const items = numbers.map(number => work.designs.find(row => row.number === number));
+  if (items.some(item => item?.textMode)) header.push('番号ごとの文字の扱いは、共通設定や文字欄に優先します。');
+  return [...header, ...items.map(item => {
     if (!item) return '';
-    return ['\n' + number + (item.complete ? '' : '（設計未完成）'),
+    return ['\n' + item.number + letteringMark(item) + (item.complete ? '' : '（設計未完成）'),
       ...designFields.map(key => designLabels[key] + ' — ' + (item[key] || '未設定')),
-      ...(item.noText ? ['文字は描かないでください。'] : []),
+      ...(item.textMode ? [textDirections[item.textMode]] : item.noText ? ['文字は描かないでください。'] : []),
       ...(corrections && item.imageProduction?.result?.warnings?.length
         ? ['修正箇所 — ' + item.imageProduction.result.warnings.join('、')] : [])].join('\n');
   })].join('\n');

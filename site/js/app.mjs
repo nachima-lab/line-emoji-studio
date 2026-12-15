@@ -2,7 +2,7 @@ import { readCustomFont } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validColor, rememberTextColor } from './text-model.mjs';
 import { letteringView } from './lettering-view.mjs';
 import { consultationBox, consultationPrompt } from './consultation.mjs';
-import { createSeries, createWork, createImage, now, kinds, requireValue } from './model.mjs';
+import { createSeries, createWork, createImage, now, kinds, requireValue, workTitle } from './model.mjs';
 import { openDatabase, repository } from './db.mjs';
 import { createSaveQueue } from './save.mjs';
 import { exportBackup, inspectBackup, duplicateBackup } from './backup.mjs';
@@ -161,22 +161,31 @@ async function start() {
   }
 
   const commands = {
-    async importNewSeries(type, text) {
-      const { series, work } = newSeriesDesign(text, type, createSeries, createWork);
+    async importNewWork(type, text) {
+      const { series, work } = newSeriesDesign(text, type);
       await exclusive(() => commitNow({ series: [series], works: [work] }));
-      go(routes.work(work), 'シリーズと作品セットを作成しました。');
+      go(routes.work(work), '作品セットを作成しました。');
     },
     flushEdits: () => queue.drain(),
     rememberImage(id, number) {
       const work = tables.works.get(id);
       if (work.lastImageNumber !== number) stage('works', { ...work, lastImageNumber: number });
     },
-    async addSeries(type, values) {
-      const row = createSeries(type, values);
-      stage('series', row);
-      const saved = await queue.flush();
-      go(routes.detail(row), saved ? 'シリーズを作成しました。次は作品セットを作成できます。'
-        : 'シリーズを作成しました。保存を再試行してください。');
+    async addStandalone(type, values) {
+      const series = createSeries(type, {}, { standalone: true });
+      const work = createWork(series, { ...values, referenceMode: 'work' });
+      await exclusive(() => commitNow({ series: [series], works: [work] }));
+      go(routes.work(work), '作品セットを作成しました。');
+    },
+    async promoteWork(work, name) {
+      name = name.trim();
+      requireValue(name, 'シリーズ名を入力してください。');
+      await exclusive(async () => {
+        const series = tables.series.get(work.seriesId);
+        requireValue(series?.settings.name === '' && tables.works.has(work.id), 'この作品はシリーズ化できません。');
+        await commitNow({ series: [{ ...series, settings: { ...series.settings, name }, updatedAt: now() }] });
+      });
+      go(routes.detail(tables.series.get(work.seriesId)), 'シリーズを作成しました。');
     },
     editSeries(id, key, value) {
       const row = tables.series.get(id);
@@ -225,7 +234,8 @@ async function start() {
     },
     previewImport(workId, text) {
       const work = tables.works.get(workId);
-      return { ...previewDesign(text, tables.series.get(work.seriesId), work, { offerShared: true }),
+      const series = tables.series.get(work.seriesId);
+      return { ...previewDesign(text, series, work, { offerShared: Boolean(series.settings.name) }),
         siblingCount: [...tables.works.values()].filter(row => row.seriesId === work.seriesId && row.id !== work.id).length };
     },
     async applyImport(plan, keeps, shared) {
@@ -313,6 +323,17 @@ async function start() {
       }
     },
     async removeWork(work, series) {
+      if (!series.settings.name) {
+        await exclusive(() => {
+          const owned = store => [...tables[store].values()].filter(row => row.seriesId === series.id)
+            .map(row => ({ id: row.id, deleted: true }));
+          return commitNow({ series: [{ id: series.id, deleted: true }], works: [{ id: work.id, deleted: true }],
+            images: owned('images'), fonts: owned('fonts') });
+        });
+        submissions.delete(work.id);
+        go(routes.all, '作品セットを削除しました。');
+        return;
+      }
       await exclusive(() => commitNow({ works: [{ id: work.id, deleted: true }],
         images: [...tables.images.values()].filter(image => image.workId === work.id).map(image => ({ id: image.id, deleted: true })) }));
       submissions.delete(work.id);
@@ -510,7 +531,7 @@ async function start() {
     async restore(source) {
       const rows = duplicateBackup(source);
       await exclusive(() => commitNow(rows, { insert: true }));
-      go(routes.work(rows.works[0]), '親シリーズと作品セットを複製復元しました。');
+      go(routes.work(rows.works[0]), '作品セットを複製復元しました。');
     },
     async testFailure() {
       if (busy) return;
@@ -533,9 +554,9 @@ async function start() {
     const works = [...tables.works.values()];
     const chain = [views.el('a', { href: routes.home }, 'ホーム')];
     if (route.type) chain.push(views.el('a', { href: routes.series(route.type) }, kinds[route.type]));
-    if (series && series.type === route.type) chain.push(views.el('a', { href: routes.detail(series) }, series.settings.name || 'シリーズ'));
+    if (series?.settings.name && series.type === route.type) chain.push(views.el('a', { href: routes.detail(series) }, series.settings.name));
     const validWork = series?.type === route.type && work?.seriesId === series?.id && work;
-    if (validWork && route.page !== 'work') chain.push(views.el('a', { href: routes.work(work) }, work.name));
+    if (validWork && route.page !== 'work') chain.push(views.el('a', { href: routes.work(work) }, workTitle(work)));
     if (route.page === 'diagnostics') chain.push(views.el('a', { href: routes.settings }, '設定'));
     crumbs.replaceChildren(...chain.flatMap((item, i) => i ? [' › ', item] : [item]));
 
@@ -553,6 +574,7 @@ async function start() {
           views.el('a', { href: routes.work(work) }, '作品セットに戻る')
         ];
         break;
+      case 'new': content = views.newWorkView(commands); break;
       case 'home': content = views.home(works); break;
       case 'works': content = views.allWorks(works); break;
       case 'restore': content = views.restore(commands); break;
@@ -564,12 +586,12 @@ async function start() {
           const date = row.updatedAt ?? row.createdAt;
           if (date > (activity.get(row.seriesId) ?? '')) activity.set(row.seriesId, date);
         }
-        content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type).map(row =>
-          ({ ...row, activity: [row.updatedAt, activity.get(row.id)].filter(Boolean).sort().at(-1) })), commands);
+        content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type && row.settings.name).map(row =>
+          ({ ...row, activity: [row.updatedAt, activity.get(row.id)].filter(Boolean).sort().at(-1) })));
         break;
       }
       case 'detail':
-        if (series?.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete, route.query === 'reference' || route.query === 'guide');
+        if (series?.settings.name && series.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete, route.query === 'reference' || route.query === 'guide');
         break;
       case 'work':
         if (validWork) content = views.workDetail(work, series, commands, route.query === 'guide', route.confirmDelete);

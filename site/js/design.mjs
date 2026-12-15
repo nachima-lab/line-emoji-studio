@@ -1,13 +1,22 @@
-import { designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
+import { createSeries, createWork, textModes, designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
 
 export const designLabels = {
   phrase: '文言', motif: 'モチーフ', usageScene: '使用場面', composition: '構図',
   poseMovement: 'ポーズ・動き', expression: '表情', direction: '向き', mainColor: 'メインカラー',
   subColor: 'サブカラー', decoration: '小物・装飾', text: '文字', textPosition: '文字位置',
   textSizePolicy: '文字サイズ方針', required: '必須要素', ng: 'NG要素', priority: '最優先ポイント',
-  complete: '設計完成', noText: '文字なし'
+  complete: '設計完成', noText: '文字なし', textMode: '文字の扱い'
 };
 const seriesKeys = Object.keys(seriesFields);
+const unnamedSeriesKeys = seriesKeys.filter(key => key !== 'name');
+function readSeries(value) {
+  const settings = readFields(value, unnamedSeriesKeys, 'series');
+  if (Object.hasOwn(value, 'name')) {
+    requireValue(typeof value.name === 'string', 'series：name は文字列で入力してください。');
+    if (value.name.trim() && value.name.trim() !== '該当なし') settings.name = value.name;
+  }
+  return settings;
+}
 export const referenceLabels = {
   protagonist: '中心に描くもの', referenceMode: '使用する参照画像', referenceRole: '参照画像でそろえるもの'
 };
@@ -59,7 +68,7 @@ export function parseDesign(text, work) {
   const missing = ['series', 'set', 'emojis'].filter(key => !Object.hasOwn(data, key));
   requireValue(!missing.length, 'トップレベルに不足しています — ' + missing.join('、')
     + '。絵文字・スタンプとも配列キーは emojis です。');
-  const series = { ...readFields(data.series, seriesKeys, 'series'),
+  const series = { ...readSeries(data.series),
     ...readReferenceFields(data.series, seriesReferenceKeys, 'series') };
   const set = { ...readFields(data.set, ['name'], 'set'), ...readReferenceFields(data.set, workReferenceKeys, 'set') };
   requireValue(Number.isInteger(data.set.count), 'set.count に現在のセットの個数を数値で指定してください。');
@@ -77,6 +86,11 @@ export function parseDesign(text, work) {
       requireValue(/^\d{3}$/.test(number), label + '：番号は「001」のような3桁文字列で入力してください。');
       requireValue(+number >= 1 && +number <= work.count && existing.has(number), label + '：番号がこのセットの範囲外です。');
       requireValue(!seen.has(number), label + '：番号が重複しています。');
+      if (Object.hasOwn(input, 'textMode')) {
+        requireValue(typeof input.textMode === 'string' && Object.hasOwn(textModes, input.textMode),
+          label + '：textMode は ai（生成AIに文字まで）、none（文字なし）、manual（自分で文字入れ）から選んでください。');
+        fields.textMode = input.textMode;
+      }
       seen.add(number);
       emojis.push(fields);
     } catch (error) {
@@ -92,10 +106,10 @@ export function parseDesign(text, work) {
 export function designDocument(series, work, selected = null) {
   const fields = (source, keys) => Object.fromEntries(keys.map(key => [key, textValue(source[key])]));
   return {
-    series: { ...fields(series.settings, seriesKeys), ...referenceFields(series, seriesReferenceKeys) },
+    series: { ...fields(series.settings, series.settings.name ? seriesKeys : unnamedSeriesKeys), ...referenceFields(series, seriesReferenceKeys) },
     set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys) },
     emojis: work.designs.filter(item => !selected || selected.has(item.number))
-      .map(item => ({ number: item.number, ...fields(item, designFields) }))
+      .map(item => ({ number: item.number, ...fields(item, designFields), ...referenceFields(item, ['textMode']) }))
   };
 }
 
@@ -141,7 +155,7 @@ export function previewDesign(text, series, work, { offerShared = false } = {}) 
       const inferred = noTextFrom(values.text);
       const edits = { ...values };
       // A legacy text value declaring no text also updates the explicit flag.
-      if (inferred || noTextFrom(item.text)) edits.noText = inferred;
+      if (!values.textMode && !item.textMode && (inferred || noTextFrom(item.text))) edits.noText = inferred;
       return { number, changes: differences(item, edits) };
     })
   };
@@ -211,9 +225,10 @@ export function parseSeriesPaste(text) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]));
 }
 
-export function newSeriesDesign(text, type, createSeries, createWork) {
+export function newSeriesDesign(text, type) {
   const data = parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1'));
-  const series = createSeries(type, readFields(data?.series, seriesKeys, 'series'));
+  const settings = readSeries(data?.series);
+  const series = createSeries(type, settings, { standalone: !settings.name });
   const { name } = readFields(data?.set, ['name'], 'set');
   const work = createWork(series, { name, count: data.set.count });
   return applyDesign(previewDesign(JSON.stringify(data), series, work), new Set());

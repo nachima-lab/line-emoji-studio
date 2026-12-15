@@ -63,7 +63,7 @@ test('企画相談は設定の選択肢を示し、参照画像の相談文は�
   const work = createWork(series, { name: '試作', count: 24, protagonist: 'motif',
     referenceMode: 'work', referenceRole: 'character' });
   const start = newSeriesPrompt('emoji');
-  for (const word of ['文字が主役 text', '使わない none', 'セット専用 work', 'キャラクターの特徴 character']) assert.ok(start.includes(word), word);
+  for (const word of ['文字が主役 text', '使わない none', 'この作品で使う work', 'キャラクターの特徴 character']) assert.ok(start.includes(word), word);
   const example = JSON.parse(start.slice(start.indexOf('{')));
   assert.deepEqual(example.set, { name: '作品セット名', count: 24, referenceMode: 'work' });
   assert.equal(example.series.protagonist, 'character');

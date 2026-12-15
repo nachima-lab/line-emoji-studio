@@ -13,6 +13,10 @@ export const seriesFields = {
 export const designFields = ['phrase', 'motif', 'usageScene', 'composition', 'poseMovement',
   'expression', 'direction', 'mainColor', 'subColor', 'decoration', 'text', 'textPosition',
   'textSizePolicy', 'required', 'ng', 'priority'];
+export const textModes = { ai: '生成AIに文字まで', none: '文字なし', manual: '自分で文字入れ' };
+export const letteringMark = item => item.textMode === 'manual' ? ' ★' : '';
+export const formalTitle = work => work.publication?.titles?.ja?.trim() || work.sales?.title?.trim() || '';
+export const workTitle = work => formalTitle(work) || work.name;
 export const statuses = { production: '制作中', preparing: '提出準備完了', scheduled: '申請予定', submitted: '申請済み', reviewing: '審査中', approved: '承認', selling: '販売中' };
 export const protagonists = { inherit: 'シリーズ共通の設定を使う', text: '文字主体', character: 'キャラクター主体', motif: 'モチーフ主体' };
 export const referenceModes = { series: 'シリーズ共通のみ', work: '作品セット専用のみ', both: '両方', none: '使用しない' };
@@ -39,14 +43,14 @@ function metadata(type) {
   requireValue(Object.hasOwn(specs, type), '制作種別が無効です。');
   return { id: uuid(), schemaVersion, type, createdAt: now(), updatedAt: now() };
 }
-export function createSeries(type, values) {
+export function createSeries(type, values, { standalone = false } = {}) {
   const settings = Object.fromEntries(Object.keys(seriesFields).map(key => [key, values[key] ?? (key === 'background' ? '透明' : '')]));
-  validateSettings(settings);
+  validateSettings(settings, { allowUnnamed: standalone });
   return { ...metadata(type), settings, characterDesign: {}, imageIds: [] };
 }
-export function validateSettings(settings) {
+export function validateSettings(settings, { allowUnnamed = false } = {}) {
   requireValue(settings && Object.keys(seriesFields).every(key => typeof settings[key] === 'string'), 'シリーズ共通設定の文字列が不足しています。');
-  requireValue(settings.name.trim(), 'シリーズ名を入力してください。');
+  requireValue(allowUnnamed || settings.name.trim(), 'シリーズ名を入力してください。');
 }
 export function createWork(series, { name, count, protagonist = 'inherit', referenceMode = 'none', referenceRole = 'inherit' }) {
   requireValue(name.trim(), '作品セット名を入力してください。');

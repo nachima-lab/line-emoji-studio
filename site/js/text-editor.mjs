@@ -371,9 +371,10 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
 
   }
   const designText = item.textLines?.some(line => line.trim()) ? item.textLines.join('\n') : item.phrase;
+  const offerDesignText = item.textMode ? item.textMode !== 'none' : !item.noText;
   draw();
   return { selectPart, edit, finishText, groupButtons, element: card(heading('文字入れ'),
     actions(button('文字パーツを追加する', () => add()),
-      !item.noText && designText?.trim() ? button('個別設計の文言から追加する', () => add(designText.slice(0, 500))) : null),
+      offerDesignText && designText?.trim() ? button('個別設計の文言から追加する', () => add(designText.slice(0, 500))) : null),
     list, status, ...panels.values(), error), refresh: draw };
 }

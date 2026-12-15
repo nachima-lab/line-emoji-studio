@@ -8,6 +8,7 @@ const template = './assets/reference-template.png';
 
 export function referenceSettings(scope, row, commands, series, onChange = () => {}, advancedOpen = false) {
   const isSeries = scope === 'series';
+  const standalone = !isSeries && !series.settings.name;
   const getSeries = () => commands.getSeries(isSeries ? row.id : series.id);
   const getWork = () => isSeries ? null : commands.getWork(row.id);
   const result = el('p', { role: 'status' });
@@ -44,7 +45,7 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
     const work = getWork();
     const slots = visibleSlots(work);
     mainImage.replaceChildren(...slots.map((target, index) => imageControls(target, slots.length === 2 ? index + 1 : 0)));
-    const other = !isSeries && ['series', 'works'].find(target => !slots.includes(target));
+    const other = !isSeries && ['series', 'works'].find(target => !slots.includes(target) && (!standalone || savedAt(target)));
     alternate.replaceChildren(...(other ? [imageControls(other, null)] : []));
     hint.textContent = work?.referenceMode === 'none' ? '今は制作に参照画像を使いません。使うときは詳細で変更できます。' : '';
     hint.hidden = !hint.textContent;
@@ -57,7 +58,7 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
     const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' });
     file.disabled = saving;
     if (number) controls.append(el('h3', {}, '参照画像 ' + number));
-    if (number === null) controls.append(heading(target === 'series' ? 'シリーズ共通参照画像' : 'セット専用参照画像'));
+    if (number === null) controls.append(heading(standalone ? 'もう1枚の参照画像' : target === 'series' ? 'シリーズ共通参照画像' : 'セット専用参照画像'));
     if (saved) {
       const url = commands.previewUrl(saved.original);
       urls.add(url);
@@ -72,7 +73,7 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
     } else controls.append(note('参照画像は登録されていません。'));
     file.addEventListener('change', () => {
       if (!file.files[0]) return;
-      if (!isSeries && saved && target === 'series' && !confirm('この画像を共有している作品にも差し替えが反映されます。続けますか？')) {
+      if (!isSeries && !standalone && saved && target === 'series' && !confirm('この画像を共有している作品にも差し替えが反映されます。続けますか？')) {
         file.value = '';
         return;
       }
@@ -124,10 +125,14 @@ export function referenceSettings(scope, row, commands, series, onChange = () =>
     el('summary', {}, '参照画像の詳細設定'),
     isSeries ? labeled('キャラクター基本設計', character) : null,
     choice(isSeries ? 'シリーズで中心に描くもの' : '作品セットで中心に描くもの', 'protagonist',
-      isSeries ? seriesProtagonists : protagonists, 'inherit'),
-    isSeries ? null : choice('使用する参照画像', 'referenceMode', workModes, 'none'),
-    choice('参照画像でそろえるもの', 'referenceRole', isSeries ? { '': '未設定', ...referenceRoles } : workReferenceRoles, isSeries ? '' : 'style'),
-    note('表示中の画像を差し替えると、その画像を共有している作品にも反映されます。'),
+      isSeries ? seriesProtagonists : standalone ? { ...protagonists, inherit: '作品の設計に従う' } : protagonists, 'inherit'),
+    isSeries ? null : choice('使用する参照画像', 'referenceMode', standalone ? {
+      none: workModes.none, work: 'この作品で使う',
+      ...(row.referenceMode === 'series' ? { series: '登録済みの参照画像を使う' } : {}),
+      ...(row.referenceMode === 'both' ? { both: '登録済みの2枚を使う' } : {})
+    } : workModes, 'none'),
+    choice('参照画像でそろえるもの', 'referenceRole', isSeries ? { '': '未設定', ...referenceRoles } : standalone ? { ...workReferenceRoles, inherit: '作品の設計に従う' } : workReferenceRoles, isSeries ? '' : 'style'),
+    standalone ? null : note('表示中の画像を差し替えると、その画像を共有している作品にも反映されます。'),
     removePrimary, alternate);
   function refreshRemove() {
     const slots = visibleSlots(getWork());

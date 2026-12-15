@@ -4,7 +4,7 @@ import { textPreview } from './text-preview.mjs';
 import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { textEditor } from './text-editor.mjs';
 import { letteringHint, letteringLabel } from './lettering-view.mjs';
-import { specs } from './model.mjs';
+import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
@@ -625,7 +625,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       ok.disabled = !assessed || broken || assessed.blank;
       const quiet = item.imageReview === 'ok';
       const warnings = judgment(assessed, duplicates(number, output), quiet);
-      return card(el('h2', {}, number + (item.phrase ? '　' + item.phrase : '')),
+      return card(el('h2', {}, number + letteringMark(item) + (item.phrase ? '　' + item.phrase : '')),
         el('p', { class: quiet ? 'image-success' : 'muted' },
           item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
         selecting && item.imageId ? labeled(number + ' を選ぶ', input) : null,

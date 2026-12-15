@@ -1,3 +1,4 @@
+import { letteringMark } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
 import { batchCounts, batchFor, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
@@ -306,7 +307,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
         continue;
       }
       const options = { '': '番号を選ぶ', ...Object.fromEntries(work.designs.map(item =>
-        [item.number, item.number + ' ' + (item.phrase || '') + (item.complete ? '' : '（設計未完成）')])) };
+        [item.number, item.number + letteringMark(item) + ' ' + (item.phrase || '') + (item.complete ? '' : '（設計未完成）')])) };
       const number = select(entry.name + ' の割り当て番号', 'number', options, entry.number);
       entry.label = note('');
       number.addEventListener('change', event => { entry.number = event.target.value; refresh(); });

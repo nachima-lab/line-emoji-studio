@@ -104,7 +104,7 @@ test('新規企画の設定を反映し、再取込の保持選択と旧JSONに�
   const data = structuredClone(legacy);
   Object.assign(data.series, { protagonist: 'motif', referenceRole: 'style' });
   Object.assign(data.set, { protagonist: 'character', referenceMode: 'work', referenceRole: 'character' });
-  const { series, work } = newSeriesDesign(JSON.stringify(data), 'sticker', createSeries, createWork);
+  const { series, work } = newSeriesDesign(JSON.stringify(data), 'sticker');
   assert.deepEqual(designDocument(series, work), data);
   assert.equal(series.settings.protagonist, undefined);
   assert.equal(series.schemaVersion, 1);
@@ -135,7 +135,7 @@ test('新規取込はシリーズ設定を継承し、旧JSONの共通設定へ�
   const json = JSON.parse(await input());
   Object.assign(json.series, { protagonist: 'motif', referenceRole: 'character' });
   json.set.referenceMode = 'series';
-  const created = newSeriesDesign(JSON.stringify(json), 'sticker', createSeries, createWork);
+  const created = newSeriesDesign(JSON.stringify(json), 'sticker');
   assert.equal(created.work.referenceRole, 'inherit');
   assert.deepEqual(effectiveReference(created.series, created.work).referenceRole, { value: 'character', source: 'シリーズ共通' });
   assert.match(imagePrompt(created.series, created.work, ['001'], { cols: 1, rows: 1 }), /キャラクターの特徴を固定/);
@@ -160,4 +160,31 @@ test('新規取込はシリーズ設定を継承し、旧JSONの共通設定へ�
   assert.deepEqual(previewDesign(JSON.stringify(json), individual.series, individual.work, { offerShared: true }).sharedCandidates, []);
   const previous = await inspectBackup(JSZip, new Blob([await readFile(new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url))]));
   assert.equal(effectiveReference(previous.series, previous.work).referenceRole.value, 'style');
+});
+
+test('シリーズ名を省略した設計と任意の文字区分は控えを往復し、従来の更新でも保持される', async () => {
+  const { newSeriesDesign } = await import('../site/js/design.mjs');
+  const { imagePrompt } = await import('../site/js/production.mjs');
+  const { exportBackup, duplicateBackup } = await import('../site/js/backup.mjs');
+  const data = JSON.parse(await input());
+  delete data.series.name;
+  data.emojis[0].textMode = 'manual';
+  data.emojis[1].textMode = 'ai'; // The legacy text field for 002 declares no text.
+  data.emojis[2].textMode = 'none';
+  const { series, work } = newSeriesDesign(JSON.stringify(data), 'sticker');
+  assert.equal(series.settings.name, '');
+  assert.equal(work.designs[1].noText, false);
+  assert.deepEqual(designDocument(series, work).emojis, data.emojis);
+  assert.ok(!Object.hasOwn(designDocument(series, work).series, 'name'));
+  const prompt = imagePrompt(series, work, ['001', '002', '003'], { cols: 3, rows: 1 });
+  assert.match(prompt, /001 ★[\s\S]*文言 — 検証001\n[\s\S]*後から文字を入れる位置に十分な余白/);
+  assert.match(prompt, /\n002\n[\s\S]*指定の文言を画像内に正確に描いて/);
+  assert.match(prompt, /\n003\n[\s\S]*文字は描かず、表情や構図で表現/);
+  const cloned = duplicateBackup(await inspectBackup(JSZip, await exportBackup(JSZip, series, work, [])));
+  assert.deepEqual(designDocument(cloned.series[0], cloned.works[0]), designDocument(series, work));
+  const legacy = applyDesign(previewDesign(await input(), series, work), new Set(['series:name']));
+  assert.equal(legacy.work.designs[0].textMode, 'manual');
+  assert.equal(legacy.work.designs[3].textMode, undefined);
+  data.emojis[0].textMode = 'invalid';
+  assert.throws(() => parseDesign(JSON.stringify(data), work), /001：textMode/);
 });

@@ -290,3 +290,26 @@ button, a, input, select, summary { touch-action: manipulation; }
 #image-dock-controls > small { display: block; text-align: center; font-size: .72rem; }
 
 #reference-registration, #reference-settings { scroll-margin-block-start: 4rem; }
+
+.work-progress {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.work-progress > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.title-notice { white-space: nowrap; }
+button.title-notice {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.promote-work { margin: 0; }

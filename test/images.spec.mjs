@@ -1,3 +1,4 @@
+import { seedSeries } from './fixtures/seed-series.mjs';
 import { createTextPart } from '../site/js/text-model.mjs';
 import { test as base, expect, chromium, webkit } from 'playwright/test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -35,11 +36,7 @@ const imageTest = base.extend({
 });
 
 async function makeSet(page, completed = false, kind = 'スタンプ') {
-  await page.goto('./');
-  await main(page).getByRole('link', { name: kind + 'を作る' }).click();
-  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
-  await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await seedSeries(page, kind === 'スタンプ' ? 'sticker' : 'emoji', { name: '検証シリーズ' });
   await openPanel(page, '作品セットを作る');
   await page.getByLabel('作品セット名', { exact: true }).fill('検証作品');
   await page.getByRole('button', { name: '作品セットを作成する' }).click();
@@ -260,17 +257,18 @@ imageTest('他タブのロック解除で自動再開し、完了メッセージ
   await expect(main(second).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible({ timeout: 4000 });
 });
 
-imageTest('新シリーズの相談から40件を作成し、シートを1枚ずつ登録して編集する', async ({ profile: { page } }) => {
+imageTest('新しい作品の相談から40件を作成し、シートを1枚ずつ登録して編集する', async ({ profile: { page } }) => {
   imageTest.setTimeout(120000);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
   });
   await page.goto('./');
-  await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await page.getByRole('link', { name: '新しく作る' }).click();
+  await page.getByLabel('制作種別').selectOption('sticker');
   await openPanel(page, 'ChatGPTで相談して決める');
-  await expect(page.getByLabel('シリーズ名', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('シリーズ名', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '相談文をコピーする' }).click();
-  await expect.poll(() => page.evaluate(() => window.copied)).toMatch(/①企画の方向[\s\S]*②シリーズの決めごと[\s\S]*③各番号の個別設計[\s\S]*出力前の追加確認は不要/);
+  await expect.poll(() => page.evaluate(() => window.copied)).toMatch(/①企画の方向[\s\S]*②作品の決めごと[\s\S]*③各番号の個別設計[\s\S]*出力前の追加確認は不要/);
   const data = JSON.parse(await readFile(new URL('./fixtures/sticker-8.json', import.meta.url), 'utf8'));
   data.set.count = 40;
   data.emojis = Array.from({ length: 40 }, (_, i) => ({ ...data.emojis[i % 8], number: String(i + 1).padStart(3, '0') }));
@@ -278,10 +276,8 @@ imageTest('新シリーズの相談から40件を作成し、シートを1枚ず
   const answer = page.getByLabel('相談の答えを貼り付ける');
   await expect(answer).toBeVisible();
   await answer.fill(JSON.stringify(data));
-  await page.getByLabel('シリーズ名', { exact: true }).fill('相談で追加した名前');
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await page.getByRole('button', { name: 'ChatGPTの答えを取り込む' }).click();
   await expect(page.getByText('個別設計 40/40')).toBeVisible();
-  data.series.name = '相談で追加した名前';
   const workUrl = page.url();
   await production(page);
   await page.getByLabel('今回作る個数').selectOption('all');
@@ -1233,7 +1229,7 @@ imageTest('manages saved presets and installs, exports, restores and removes a s
   await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles('test/fixtures/phase-4-sticker-8.zip');
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
-  await expect(page.getByRole('heading', { name: 'Phase 4検証スタンプ', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '検証スタンプ', exact: true })).toBeVisible();
   const workURL = page.url();
   async function openEditor() {
     await page.getByRole('link', { name: '画像一覧を開く', exact: true }).click();

@@ -1,4 +1,4 @@
-import { seriesFields, designFields, uuid } from './model.mjs';
+import { seriesFields, designFields, uuid, textModes, letteringMark } from './model.mjs';
 import { designLabels, designDocument, differences, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, formFields, copyText } from './ui.mjs';
@@ -113,13 +113,13 @@ export function itemEditor(work, item, commands) {
       result.textContent = '変更を受け付けました。保存状態は画面上部に表示されます。';
     } catch (error) { message(box, error); }
   }
-  const flags = [['complete', 'この画像の設計を完成にする'], ['noText', '文字なし']].map(([key, label]) => {
+  const flags = [['complete', 'この画像の設計を完成にする'], ...(!item.textMode ? [['noText', '文字なし']] : [])].map(([key, label]) => {
     const input = el('input', { type: 'checkbox', onchange: event => edit(key, event.target.checked) });
     input.checked = !!item[key];
     return labeled(label, input);
   });
-  return [title(item.number + ' の設計を編集'), note('入力は自動保存されます。色は #E74C3C のように入力できます。'),
-    card(...flags, ...inputs, result, box),
+  return [title(item.number + ' の設計を編集' + letteringMark(item)), note('入力は自動保存されます。色は #E74C3C のように入力できます。'),
+    card(item.textMode ? note('文字の扱い — ' + textModes[item.textMode]) : null, ...flags, ...inputs, result, box),
     el('details', {}, el('summary', {}, 'この番号の変更履歴（日時・変更前後）'), history),
     actions(link('作品セットに戻る', routes.work(work)))];
 }
@@ -165,7 +165,8 @@ export function importView(work, commands, targetNumber) {
           }
         }
         const seriesChoices = plan.seriesChanges.length
-          ? card(heading('シリーズの決めごとの差分'), note('ここで反映した決めごとはシリーズ全体に適用されます。'),
+          ? card(heading(plan.series.settings.name ? 'シリーズの決めごとの差分' : '作品の決めごととの差分'),
+            plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
             choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
         const setChoices = plan.setChanges.length
           ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
@@ -194,13 +195,13 @@ export function importView(work, commands, targetNumber) {
           } catch (error) { message(box, error); }
           finally { target.disabled = false; field.disabled = false; }
         }, 'primary');
-        preview.append(heading('取込確認'), note(plan.series.settings.name + ' › ' + plan.work.name + '・' + work.count + '個'),
+        preview.append(heading('取込確認'), note([plan.series.settings.name, plan.work.name].filter(Boolean).join(' › ') + '・' + work.count + '個'),
           note(plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
           (namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null) ?? '',
           keepingReferenceChanges ? note('中心に描くものと参照画像の設定は、初期選択では現在の内容を保持します。変更する項目は「反映する」を選んでください。') : null,
           seriesChoices ?? '', setChoices ?? '', sharedChoices,
           ...plan.groups.map(group => el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'),
-            group.changes.length ? choices(group.changes, group.number, designLabels, keeps) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),
+            group.changes.length ? choices(group.changes, group.number, designLabels, keeps, { textMode: textModes }) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),
           note('更新対象の番号は完成扱いになります。差分は各番号を開くと選択できます。'), confirm);
       } catch (error) { message(box, error); }
     }, 'primary'), box, result), preview, actions(targetNumber ? link('画像調整に戻る', routes.image(work, targetNumber)) : link('作品セットに戻る', routes.work(work)))];
@@ -252,7 +253,7 @@ export function designList(work) {
   const build = items => card(heading('個別設計'), note('番号のカードを開いて設計を編集できます。画像確認は制作工程に表示しています。'),
     el('ul', { class: 'stack design-list' }, items.map(item =>
       el('li', {}, el('a', { href: routes.item(work, item.number) },
-        el('span', { class: 'design-summary' }, el('strong', {}, item.number + '　' + (item.phrase || '文言未入力')),
+        el('span', { class: 'design-summary' }, el('strong', {}, item.number + letteringMark(item) + '　' + (item.phrase || '文言未入力')),
           el('small', {}, '設計を編集')), el('span', { class: item.complete ? 'badge complete' : 'badge' }, item.complete ? '完成' : '未完成'))))));
   const update = () => {
     const query = search.value.trim().normalize('NFKC');

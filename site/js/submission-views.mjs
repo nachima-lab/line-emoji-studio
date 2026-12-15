@@ -1,3 +1,4 @@
+import { formalTitle } from './model.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 import { settingsFor } from './production.mjs';
@@ -368,9 +369,13 @@ export function submissionView(series, work, commands, runtime) {
       promptField.select();
     }
   });
+  const titleNotice = formalTitle(work) ? null : button('タイトルは作業名のままです', () => {
+    copyPrompt.focus({ preventScroll: true });
+    copyPrompt.scrollIntoView({ block: 'center' });
+  }, 'title-notice');
   drawControls();
   queueMicrotask(() => { if (status.isConnected) { drawPreviews(); void previewAccessories(); void loadThumbnails(); } });
-  return [title('提出準備'), note('画像を選び、最終チェックを実行して提出用ZIPを保存します。'),
+  return [title('提出準備'), titleNotice ? el('p', {}, titleNotice) : note('画像を選び、最終チェックを実行して提出用ZIPを保存します。'),
     actions(link('公開情報を編集する', routes.publication(work)), copyPrompt, link('番号ごとのタグを設定する', routes.tags(work))), copyResult, copyFallback,
     choicesPanel,
     card(heading('最終チェック'), checkButton, status, box, reportArea),

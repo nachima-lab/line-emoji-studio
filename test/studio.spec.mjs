@@ -1,3 +1,4 @@
+import { seedSeries } from './fixtures/seed-series.mjs';
 import { test, expect, chromium, webkit } from 'playwright/test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,12 +16,7 @@ async function openPanel(page, name) {
 const saved = page => expect(page.locator('#save-status')).toHaveAttribute('data-state', 'saved');
 const main = page => page.locator('main');
 async function addSeries(page, kind = '絵文字', name = '検証シリーズ') {
-  await page.goto('./');
-  await main(page).getByRole('link', { name: kind + 'を作る' }).click();
-  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
-  await page.getByLabel('シリーズ名', { exact: true }).fill(name);
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
-  await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible();
+  await seedSeries(page, kind === 'スタンプ' ? 'sticker' : 'emoji', { name });
   await saved(page);
 }
 async function addWork(page, name = '検証作品') {
@@ -43,10 +39,6 @@ async function databaseMarker(page) {
 }
 
 test('作成・項目編集・検索・制作工程・戻る進む・削除', async ({ page }) => {
-  await page.goto('./');
-  await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
-  await expect(main(page).getByRole('alert')).toHaveText('シリーズ名を入力してください。');
   await addSeries(page, 'スタンプ', '長い名前'.repeat(30));
   const seriesUrl = page.url();
   await page.getByRole('navigation').getByRole('link', { name: 'スタンプ' }).click();
@@ -268,7 +260,8 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   expect(await page.evaluate(() => window.clipboardValue)).toBe('手描き');
   await addWork(page);
   const workUrl = page.url();
-  await page.getByRole('link', { name: '001 の設計を編集' }).click();
+  await openPanel(page, '各番号の設計を開く');
+  await page.locator('.design-list a[href$="/design/001"]').click();
   await expect(main(page).locator('textarea')).toHaveCount(16);
   await page.getByLabel('文言', { exact: true }).fill('手動入力');
   await page.getByLabel('この画像の設計を完成にする').check();
@@ -347,12 +340,7 @@ const referenceTest = test.extend({
   }
 });
 referenceTest('シリーズ貼り付け・参照画像CRUD・設定と画像のZIP互換', async ({ page }) => {
-  await page.goto('./');
-  await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
-  await expect(page.getByLabel('相談の答えを貼り付ける')).toBeVisible();
-  await page.getByLabel('相談の答えを貼り付ける').fill('シリーズ名：検証シリーズ\n絵柄：初期設定');
-  await expect(main(page).getByText('シリーズ名 — 検証シリーズ')).toBeVisible();
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await seedSeries(page, 'sticker', { name: '検証シリーズ', style: '初期設定' });
   await openPanel(page, '決めごとを開く');
   await expect(page.getByLabel('絵柄', { exact: true })).toHaveValue('初期設定');
   await openPanel(page, 'ChatGPTで相談する');
@@ -440,7 +428,7 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
 
 referenceTest('作品とシリーズを最近の順に絞って表示し、作品セットだけを削除する', async ({ page }) => {
   await page.goto('./');
-  await expect(main(page).getByRole('link', { name: 'スタンプを作る' })).toBeVisible();
+  await expect(main(page).getByRole('link', { name: 'スタンプシリーズ', exact: true })).toBeVisible();
   await page.evaluate(async () => {
     const { createSeries, createWork, createImage } = await import('./js/model.mjs');
     const { openDatabase, repository } = await import('./js/db.mjs');
@@ -461,7 +449,7 @@ referenceTest('作品とシリーズを最近の順に絞って表示し、作�
   await page.getByRole('button', { name: 'すべて表示する' }).click();
   await expect(links).toHaveCount(6);
   await expect(main(page).locator('.kind-badge.sticker')).toHaveCount(6);
-  await main(page).getByRole('link', { name: 'スタンプを作る' }).click();
+  await main(page).getByRole('link', { name: 'スタンプシリーズ', exact: true }).click();
   links = main(page).getByRole('link', { name: /^連作[0-5]$/ });
   await expect(links).toHaveText(['連作0','連作5','連作4','連作3','連作2']);
   await page.getByLabel('シリーズ名で検索').fill('連作');
@@ -497,12 +485,13 @@ test('企画相談からお手本設定を取り込み、再取込では手動�
   Object.assign(data.series, { protagonist: 'motif', referenceRole: 'style', style: '鉛筆線' });
   Object.assign(data.set, { protagonist: 'character', referenceMode: 'work', referenceRole: 'character' });
   await page.goto('./');
-  await page.getByRole('link', { name: 'スタンプを作る' }).click();
+  await page.getByRole('link', { name: '新しく作る' }).click();
+  await page.getByLabel('制作種別').selectOption('sticker');
   await openPanel(page, 'ChatGPTで相談して決める');
   await page.getByRole('button', { name: '相談文をコピーする', exact: true }).click();
   expect(await page.evaluate(() => window.clipboardValue)).toContain('protagonist');
   await page.getByLabel('相談の答えを貼り付ける').fill(JSON.stringify(data));
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await page.getByRole('button', { name: 'ChatGPTの答えを取り込む' }).click();
   await expect(main(page).getByRole('heading', { name: data.set.name, exact: true })).toBeVisible();
   const workUrl = page.url();
   const settings = '参照画像の詳細設定';
@@ -658,7 +647,7 @@ test('途中の作品から別画風の相談文を1タップでコピーでき�
   await addSeries(page, 'スタンプ');
   await addWork(page);
   await openPanel(page, '各番号の設計を開く');
-  await page.getByRole('link', { name: /001 の設計を編集/ }).click();
+  await page.locator('.design-list a[href$="/design/001"]').click();
   await page.getByLabel('文言', { exact: true }).fill('ありがとう');
   await page.getByLabel('使用場面', { exact: true }).fill('お礼');
   await page.getByLabel('構図', { exact: true }).fill('手を振る');

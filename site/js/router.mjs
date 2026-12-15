@@ -1,5 +1,5 @@
 export const routes = {
-  home: '#/', series: type => '#/' + type, detail: row => '#/' + row.type + '/' + row.id,
+  home: '#/', newWork: '#/new', series: type => '#/' + type, detail: row => '#/' + row.type + '/' + row.id,
   work: row => '#/' + row.type + '/' + row.seriesId + '/' + row.id,
   seriesReference: row => routes.detail(row) + '?reference',
   workReference: row => routes.work(row) + '?reference',
@@ -33,6 +33,6 @@ export function readRoute() {
     return { page: 'missing' };
   }
   if (['emoji', 'sticker'].includes(page)) return { page: workId ? 'work' : seriesId ? 'detail' : 'series', type: page, seriesId, workId, query, confirmDelete: query === 'delete' };
-  if (parts.length === 1 && ['', 'works', 'restore', 'settings', 'diagnostics', 'schedule'].includes(page)) return { page: page || 'home' };
+  if (parts.length === 1 && ['', 'works', 'restore', 'settings', 'diagnostics', 'schedule', 'new'].includes(page)) return { page: page || 'home' };
   return { page: 'missing' };
 }

@@ -1,3 +1,4 @@
+import { seedSeries } from './fixtures/seed-series.mjs';
 import { test as base, expect, chromium, webkit } from 'playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,11 +30,7 @@ const test = base.extend({
   }
 });
 async function makeSet(page) {
-  await page.goto('./');
-  await page.getByRole('link', { name: 'スタンプを作る' }).click();
-  await page.getByText('シリーズ名を手入力する', { exact: true }).click();
-  await page.getByLabel('シリーズ名', { exact: true }).fill('検証シリーズ');
-  await page.getByRole('button', { name: 'シリーズを作成する' }).click();
+  await seedSeries(page, 'sticker', { name: '検証シリーズ' });
   await openPanel(page, '作品セットを作る');
   await page.getByLabel('作品セット名', { exact: true }).fill('検証作品');
   await page.getByRole('button', { name: '作品セットを作成する' }).click();
@@ -57,7 +54,8 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
   });
   const workUrl = await makeSet(page);
-  await page.getByRole('link', { name: '001 の設計を編集', exact: true }).click();
+  await openPanel(page, '各番号の設計を開く');
+  await page.locator('.design-list a[href$="/design/001"]').click();
   await page.getByLabel('文言', { exact: true }).fill('おはよう');
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await submitRoute(page).click();
@@ -181,7 +179,8 @@ test('タグ、公開情報、半角換算とDBの自動再接続', async ({ stu
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
   });
   const workUrl = await makeSet(page);
-  await page.getByRole('link', { name: '001 の設計を編集', exact: true }).click();
+  await openPanel(page, '各番号の設計を開く');
+  await page.locator('.design-list a[href$="/design/001"]').click();
   await page.getByLabel('文言', { exact: true }).fill('おはよう');
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await submitRoute(page).click();
@@ -241,7 +240,7 @@ test('Phase 4の控えから相談・4言語取込・申請予定・提出用ZIP
   await page.getByLabel('申請予定日').fill('2026-12-20');
   await page.getByRole('link', {name:'申請予定を見る'}).click();
   await expect(page.getByText('2026-12-20・審査中')).toBeVisible();
-  await page.getByRole('link', {name:'Phase 4検証スタンプ'}).click();
+  await page.getByRole('link', {name:'検証スタンプ', exact:true}).click();
   const id = page.url().split('/').at(-1);
   await page.getByRole('link', {name:'公開情報・販売情報を編集'}).click();
   await expect(page.getByLabel('相談文の全文')).toHaveValue(/Muse用一括コピー/);

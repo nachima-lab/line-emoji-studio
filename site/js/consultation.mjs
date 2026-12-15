@@ -5,14 +5,16 @@ import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 export const consultationRules = '確認は大きな分岐だけに絞り、Yes/Noまたは2択で尋ねてください。回答済みのことは聞き直さず、こだわりのない項目は第一候補で進めてください。';
 const styleDecision = '最初に「画風は決まっていますか？」をYes/Noで確認してください。指定済みなら聞き直さず、その画風で進めます。未定なら、いきなり参照シートを作らず、同じ文言で画風の違う見本画像を2枚生成し、文言が未定なら「ありがとう」などを仮に使い、実物を見て選べるようにしてください。選んだ見本の画風でモチーフ違いを数点生成して並べ、参照画像にしてください。';
 const productionDecisions = '文字を入れるかなどの大きな分岐も、未回答のものだけYes/Noまたは2択で確認してください。';
+const textModeDecision = '文字を入れるかを確認し、入れる場合は「生成AIに文字まで入れてもらう」「アプリで自分で入れる」の2択で決めます。各番号に textMode を指定してください。ai は生成AIに文字まで、none は文字なしで表情や構図で表現、manual は文字なしで画像を生成し後からアプリで入れます。文言（phrase）に目印や記号を追加しないでください。';
+const standaloneNames = '作品には内容が分かる作業名（例「昭和レトロ乙女・日常返事」）を自動で付けて、set.name に書いてください。「この作業名で進めます。分かりづらければ変えられます」と一度伝え、返答を待たずに進めます。シリーズ名は聞かず、series.name を省略してください。正式タイトルは提出準備で決めます。';
 const workingNames = 'シリーズ名と作品名には内容が分かる作業名（例「昭和レトロ乙女・日常返事」）を自動で付けてください。「この作業名で進めます。分かりづらければ変えられます」と一度伝え、返答を待たずに進めます。正式タイトルは提出準備で決めます。';
 const batchDesign = '個別設計はまとめて進め、一覧を見せて最終確認を求めないでください。修正は画像を見てから行います。';
 
 export function contextText(series, work, { includeDesign = true } = {}) {
   const effective = effectiveReference(series, work);
-  return [kinds[series.type], 'シリーズ — ' + series.settings.name,
+  return [kinds[series.type], ...(series.settings.name ? ['シリーズ — ' + series.settings.name] : []),
     work ? '作品セット — ' + work.name + '／' + work.count + '個' : '作品セットは相談して決めます。',
-    ...Object.entries(seriesFields).map(([key, label]) => label + ' — ' + (series.settings[key]?.trim() || '未入力')),
+    ...Object.entries(seriesFields).filter(([key]) => key !== 'name' || series.settings.name).map(([key, label]) => label + ' — ' + (series.settings[key]?.trim() || '未入力')),
     '中心に描くもの — ' + (protagonists[effective.protagonist.value] ?? '各番号の設計に従う'),
     ...(work ? ['使用する参照画像 — ' + (referenceModes[effective.referenceMode] ?? '未入力')] : []),
     '参照画像でそろえるもの — ' + (work ? referenceRoles[effective.referenceRole.value] : (referenceRoles[series.referenceRole] ?? '未入力（設定を継承するセットでは画風をそろえる）')),
@@ -24,11 +26,18 @@ export function consultationPrompt(kind, series, work) {
   if (kind === 'reference') return referenceSheetPrompt(series, work);
   const task = work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
       : 'シリーズの決めごとを相談します。最後に、シリーズ名を含む決めごとを上記の欄名ごとに「欄名：内容」の形式で出してください。';
-  return [consultationRules, styleDecision, productionDecisions, work ? '既存のシリーズ名と作品名は作業名として引き継ぎます。正式タイトルは提出準備で決めます。' : workingNames, batchDesign, contextText(series, work), task].join('\n\n');
+  return [consultationRules, styleDecision, productionDecisions,
+    ...(work ? [textModeDecision, series.settings.name
+      ? '既存のシリーズ名と作品名は作業名として引き継ぎます。'
+      : '既存の作業名を引き継ぎ、series.name は省略してください。',
+    '選んだ見本は端末に保存し、この作品の参照画像に登録します。正式タイトルは提出準備で決めます。'] : [workingNames]), batchDesign, contextText(series, work), task].join('\n\n');
 }
 
 export function referenceRegistrationInstruction(series, work) {
   const mode = work ? effectiveReference(series, work).referenceMode : 'series';
+  if (!series.settings.name && mode !== 'none') {
+    return '生成した画像は端末に保存し、制作室の「この作品の参照画像」に登録します。';
+  }
   return {
     series: '生成した画像は端末に保存し、制作室のシリーズ共通参照画像に登録します。',
     work: '生成した画像は端末に保存し、制作室のセット専用参照画像に登録します。',
@@ -121,18 +130,18 @@ export function consultationBox(label, value) {
 }
 
 export function newSeriesPrompt(type) {
-  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。', styleDecision, productionDecisions, workingNames,
+  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。', styleDecision, productionDecisions, textModeDecision, standaloneNames,
     '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）。',
-    '②シリーズの決めごと：画風、線・塗り、色、文字の扱い、NGなど。シリーズで中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。セットで使用する参照画像（使わない none／シリーズ共通 series／セット専用 work／両方 both）は、希望があれば反映し、こだわりがなければ第一候補で進めます。画像ファイルは制作室で登録します。',
+    '②作品の決めごと：画風、線・塗り、色、文字の扱い、NGなど。作品で中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。使用する参照画像（使わない none／この作品で使う work）は、希望があれば反映し、こだわりがなければ第一候補で進めます。選んだ見本は端末に保存し、制作室の「この作品の参照画像」に登録するよう案内してください。',
     '参照画像に使う質感・色調・雰囲気の参照先・禁止事項と、登場キャラクターの人数・造形は、決まっている範囲で記録します。決まった内容は series.rules に「質感：…」「色調：…」「雰囲気の参照先：…」「禁止事項：…」「登場キャラ数：1」「キャラクター造形：…」のように項目ごとに改行して記録してください。人数は作品で実際に登場する全員を数え、未確定のものは推測しないでください。線は series.line に書いてください。',
     '③各番号の個別設計：文言、使用場面、描くもの・構図。',
     batchDesign,
     '大きな分岐が決まったら、制作室の「ChatGPTの答えを取り込む」に貼れるJSON本体をまとめて出してください。出力前の追加確認は不要です。',
-    'series に共通の全13項目と、合意した protagonist・referenceRole を書いてください。set に作品セット名 name、整数 count、referenceMode を書きます。set の protagonist・referenceRole は通常省略してシリーズの設定を使います。セット固有の変更が必要な場合だけ英字の具体値を書いてください。既存の個別設定からシリーズ共通に戻す場合は inherit を指定します。emojis は全番号分の配列です。番号は001から3桁文字列、文章の空欄は「該当なし」。以下は構造例です。',
-    JSON.stringify({ series: { ...Object.fromEntries(Object.entries(seriesFields).map(([key,label]) => [key,label])),
+    'series にシリーズ名を除いた共通の12項目と、合意した protagonist・referenceRole を書いてください。set に作品セット名 name、整数 count、referenceMode を書きます。set の protagonist・referenceRole は通常省略してシリーズの設定を使います。セット固有の変更が必要な場合だけ英字の具体値を書いてください。既存の個別設定からシリーズ共通に戻す場合は inherit を指定します。emojis は全番号分の配列です。番号は001から3桁文字列、文章の空欄は「該当なし」。以下は構造例です。',
+    JSON.stringify({ series: { ...Object.fromEntries(Object.entries(seriesFields).filter(([key]) => key !== 'name').map(([key,label]) => [key,label])),
       protagonist: 'character', referenceRole: 'character' },
       set: { name: '作品セット名', count: type === 'emoji' ? 24 : 8, referenceMode: 'work' },
-      emojis: [{ number: '001', ...Object.fromEntries(designFields.map(key => [key,designLabels[key]])) }] }, null, 2)].join('\n\n');
+      emojis: [{ number: '001', textMode: 'manual', ...Object.fromEntries(designFields.map(key => [key,designLabels[key]])) }] }, null, 2)].join('\n\n');
 }
 
 export function restylePrompt(work) {
@@ -142,7 +151,7 @@ export function restylePrompt(work) {
     return [JSON.stringify({ 番号: item.number, 文言: fields[0], 使用場面: fields[1], 構図: fields[2] })];
   });
   return ['今の作品の文言・使用場面・構図を引き継ぎ、別の画風の新しい作品を作ります。記入済みの文言は原文どおり使い、一覧を貼り直すよう求めないでください。空欄や未着手の番号は、企画に沿って第一候補で補ってください。',
-    '既存作品を上書きせず、新規作品として取り込める設計JSONを出してください。既存の画像と旧画風の参照画像は引き継ぎません。出力したJSONは制作室の新規作成画面にある「ChatGPTの答えを取り込む」から取り込むよう案内してください。',
+    '既存作品を上書きせず、新規作品として取り込める設計JSONを出してください。既存の画像と旧画風の参照画像は引き継ぎません。出力したJSONは制作室の「新しく作る」にある「ChatGPTの答えを取り込む」から取り込むよう案内してください。',
     '元の作品：' + work.name, '作品の個数：' + work.count + '個。構造例の個数ではなく、この個数を使ってください。',
     '記入済みの個別設計（1行1件）', rows.length ? rows.join('\n') : 'まだ記入済みの個別設計はありません。文言の方向だけ確認して進めてください。',
     newSeriesPrompt(work.type)].join('\n\n');
@@ -150,7 +159,7 @@ export function restylePrompt(work) {
 
 export function revisionPrompt(series, work, item, result) {
   return ['番号 ' + item.number + ' の個別設計を見直します。基本1案を提案し、私が納得するまで相談してください。',
-    '案が明示的に確定したら、追加の依頼を待たず、下と同じ形式の更新JSONを出してください。series と set は保持し、emojis はこの番号だけにしてください。空欄は「該当なし」。画像調整画面の「この番号の更新JSONを取り込む」に貼るよう案内してください。',
+    '案が明示的に確定したら、追加の依頼を待たず、下と同じ形式の更新JSONを出してください。series と set は保持し、emojis はこの番号だけにしてください。空欄は「該当なし」。既存の textMode は文字の扱いを変更するときだけ更新してください。画像調整画面の「この番号の更新JSONを取り込む」に貼るよう案内してください。',
     '問題点 — ' + ([item.imageProduction?.fixMemo, ...(result?.warnings ?? []), result?.error].filter(Boolean).join('、') || '相談で確認'),
     ...(result?.duplicates?.length ? ['出力が重複する番号 — ' + result.duplicates.join('、')] : []),
     '共通画風と現在の個別設計', JSON.stringify(designDocument(series, work, new Set([item.number])), null, 2)].join('\n\n');
