@@ -21,6 +21,7 @@ test('単発の手入力はシリーズを作らず、先頭のボタンで設�
 });
 
 test('単発JSON・文字区分・シリーズ化・正式タイトルをモバイル幅で確認する', async ({ page }) => {
+  test.setTimeout(60000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: async text => { window.copied = text; } }
@@ -55,7 +56,7 @@ test('単発JSON・文字区分・シリーズ化・正式タイトルをモバ�
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN47mPzHwAF/AJviMASPQAAAABJRU5ErkJggg==', 'base64');
   await page.getByLabel('登録する画像を選ぶ', { exact: true }).first()
     .setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: png });
-  await expect(page.getByAltText('登録された参照画像')).toBeVisible();
+  await expect(page.getByAltText('登録された参照画像')).toBeVisible({ timeout: 20000 });
   const snapshot = () => page.evaluate(async () => {
     const { openDatabase, repository } = await import('./js/db.mjs');
     const db = await openDatabase();

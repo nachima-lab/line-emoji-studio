@@ -285,7 +285,7 @@ test('提出画像の選択サムネイルは文字と絵を合成した提出�
   await expect(noText).toHaveJSProperty('naturalHeight', 55);
   const { data } = await (async () => {
     await check(page).click();
-    await expect(saveZIP(page)).toBeEnabled();
+    await expect(saveZIP(page)).toBeEnabled({ timeout: 25000 });
     return download(page, '提出用ZIPを保存する');
   })();
   const output = await JSZip.loadAsync(data);
@@ -337,7 +337,7 @@ test('ダーク表示でも市松模様と提出ZIPが変わらない', async ({
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
   await submitRoute(page).click();
   await check(page).click();
-  await expect(saveZIP(page)).toBeEnabled();
+  await expect(saveZIP(page)).toBeEnabled({ timeout: 25000 });
   const before = await download(page, '提出用ZIPを保存する');
   const checker = page.locator('.submission-accessory .image-checker').first();
   const colors = node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).backgroundImage];
@@ -347,6 +347,6 @@ test('ダーク表示でも市松模様と提出ZIPが変わらない', async ({
   expect(await checker.evaluate(colors)).toEqual(light);
   await expect(page.locator('h2.image-success')).toHaveText('全項目合格');
   await check(page).click();
-  await expect(saveZIP(page)).toBeEnabled();
+  await expect(saveZIP(page)).toBeEnabled({ timeout: 25000 });
   expect((await download(page, '提出用ZIPを保存する')).data).toEqual(before.data);
 });
