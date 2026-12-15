@@ -148,3 +148,15 @@ test('別画風の相談文は途中の個別設計を読み取り専用で含�
   assert.equal(prompt.split('\n').filter(line => line.startsWith('{"番号"')).length, 1);
   assert.deepEqual(work, before);
 });
+
+test('新規企画と既存作品の設計相談に、年齢感もまとめた登場人物の確認が1回だけ入る', async () => {
+  const { newSeriesPrompt } = await import('../site/js/consultation.mjs');
+  const series = createSeries('sticker', { name: '登場人物の検証' });
+  const work = createWork(series, { name: '試作', count: 8 });
+  for (const prompt of [newSeriesPrompt('sticker'), consultationPrompt('design', series, work)]) {
+    assert.equal(prompt.match(/画風と同じく、登場人物の構成/g)?.length, 1);
+    assert.match(prompt, /第一候補を、年齢感.*案でいい？.*一度だけ軽く確認/);
+    assert.match(prompt, /回答済みならその内容を使い、こだわりがなければ第一候補/);
+    assert.match(prompt, /series\.rules.*キャラクター造形.*series\.audience/);
+  }
+});

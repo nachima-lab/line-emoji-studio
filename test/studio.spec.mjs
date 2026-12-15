@@ -472,6 +472,7 @@ test('企画相談からお手本設定を取り込み、再取込では手動�
   await page.getByRole('link', { name: '新しく作る' }).click();
   await page.getByLabel('制作種別').selectOption('sticker');
   await openPanel(page, 'ChatGPTで相談して決める');
+  await expect(page.getByLabel('相談文の全文')).toHaveValue(/登場人物の構成[\s\S]*一度だけ軽く確認/);
   await page.getByRole('button', { name: '相談文をコピーする', exact: true }).click();
   expect(await page.evaluate(() => window.clipboardValue)).toContain('protagonist');
   await page.getByLabel('相談の答えを貼り付ける').fill(JSON.stringify(data));

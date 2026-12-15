@@ -4,6 +4,7 @@ import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 
 export const consultationRules = '確認は大きな分岐だけに絞り、Yes/Noまたは2択で尋ねてください。回答済みのことは聞き直さず、こだわりのない項目は第一候補で進めてください。';
 const styleDecision = '最初に「画風は決まっていますか？」をYes/Noで確認してください。指定済みなら聞き直さず、その画風で進めます。未定なら、いきなり参照シートを作らず、同じ文言で画風の違う見本画像を2枚生成し、文言が未定なら「ありがとう」などを仮に使い、実物を見て選べるようにしてください。選んだ見本の画風でモチーフ違いを数点生成して並べ、参照画像にしてください。';
+const castDecision = '画風と同じく、登場人物の構成は作品全体を左右する分岐です。未回答なら、女性のみ・男性のみ・男女混合・動物や物が主役などから企画に合う第一候補を、年齢感（成人・子どもなど）も含めて「登場人物は成人の男女を混ぜる案でいい？」のように一度だけ軽く確認してください。Yes/Noか2択でまとめ、年齢感を別に聞き直さないでください。回答済みならその内容を使い、こだわりがなければ第一候補で進めてください。合意した内容は series.rules の「登場人物の構成」とキャラクター造形に記録し、想定購入者は series.audience に記録してください。';
 const productionDecisions = '文字を入れるかなどの大きな分岐も、未回答のものだけYes/Noまたは2択で確認してください。';
 const textModeDecision = '文字を入れるかを確認し、入れる場合は「生成AIに文字まで入れてもらう」「アプリで自分で入れる」の2択で決めます。各番号に textMode を指定してください。ai は生成AIに文字まで、none は文字なしで表情や構図で表現、manual は文字なしで画像を生成し後からアプリで入れます。文言（phrase）に目印や記号を追加しないでください。';
 const standaloneNames = '作品には内容が分かる作業名（例「昭和レトロ乙女・日常返事」）を自動で付けて、set.name に書いてください。「この作業名で進めます。分かりづらければ変えられます」と一度伝え、返答を待たずに進めます。シリーズ名は聞かず、series.name を省略してください。正式タイトルは提出準備で決めます。';
@@ -27,7 +28,7 @@ export function consultationPrompt(kind, series, work) {
   const task = work ? '各番号の設計を相談します。最後に、提示した形式の series・set・emojis を含む設計JSONを、全番号分出してください。共通の protagonist・referenceRole は series に、referenceMode は set に書きます。セット固有の設定は合意した変更か保存済みの設定だけを set に書き、継承中の項目は省略できます。文章の空欄は「該当なし」としてください。'
       : 'シリーズの決めごとを相談します。最後に、シリーズ名を含む決めごとを上記の欄名ごとに「欄名：内容」の形式で出してください。';
   return [consultationRules, styleDecision, productionDecisions,
-    ...(work ? [textModeDecision, series.settings.name
+    ...(work ? [castDecision, textModeDecision, series.settings.name
       ? '既存のシリーズ名と作品名は作業名として引き継ぎます。'
       : '既存の作業名を引き継ぎ、series.name は省略してください。',
     '選んだ見本は端末に保存し、この作品の参照画像に登録します。正式タイトルは提出準備で決めます。'] : [workingNames]), batchDesign, contextText(series, work), task].join('\n\n');
@@ -130,7 +131,7 @@ export function consultationBox(label, value) {
 }
 
 export function newSeriesPrompt(type) {
-  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。', styleDecision, productionDecisions, textModeDecision, standaloneNames,
+  return [consultationRules, '新しい' + kinds[type] + 'の企画を相談します。', styleDecision, castDecision, productionDecisions, textModeDecision, standaloneNames,
     '①企画の方向：スタンプか絵文字か、テーマ・世界観、使う場面と相手、画風、個数（絵文字24／32／40、スタンプ8／16／24／32／40）。',
     '②作品の決めごと：画風、線・塗り、色、文字の扱い、NGなど。作品で中心に描くもの（文字が主役 text／キャラクターが主役 character／モチーフが主役 motif）と、参照画像でそろえるもの（画風 style／キャラクターの特徴 character）を決めます。使用する参照画像（使わない none／この作品で使う work）は、希望があれば反映し、こだわりがなければ第一候補で進めます。選んだ見本は端末に保存し、制作室の「この作品の参照画像」に登録するよう案内してください。',
     '参照画像に使う質感・色調・雰囲気の参照先・禁止事項と、登場キャラクターの人数・造形は、決まっている範囲で記録します。決まった内容は series.rules に「質感：…」「色調：…」「雰囲気の参照先：…」「禁止事項：…」「登場キャラ数：1」「キャラクター造形：…」のように項目ごとに改行して記録してください。人数は作品で実際に登場する全員を数え、未確定のものは推測しないでください。線は series.line に書いてください。',
