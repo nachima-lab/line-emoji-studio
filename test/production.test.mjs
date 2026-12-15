@@ -172,3 +172,29 @@ test('一括縮小は余白から倍率を計算し、縮小設定は旧形式�
     await inspectBackup(JSZip, await exportBackup(JSZip, series, work, images));
   }, /画像全体の縮小率が不正/);
 });
+
+test('明記された複数の登場人物だけに別人指示を出し、参照元の人物を固定しない', async () => {
+  const { createSeries, createWork } = await import('../site/js/model.mjs');
+  const { imagePrompt } = await import('../site/js/production.mjs');
+  const series = createSeries('sticker', { name: '人物検証' });
+  const work = createWork(series, { name: '試作', count: 8, referenceMode: 'work', referenceRole: 'character' });
+  const prompt = (corrections = false) => imagePrompt(series, work, ['001'], { cols: 1, rows: 1 }, corrections);
+  series.settings.rules = '登場人物の構成：複数の成人女性のみ';
+  for (const correction of [false, true]) {
+    const text = prompt(correction);
+    assert.match(text, /各セルは別人として描いてください/);
+    assert.match(text, /質感・色・線・印刷感の基準であり、人物の同一性は引き継がない/);
+    assert.doesNotMatch(text, /キャラクターの特徴を固定してください/);
+  }
+  work.characterDesign = { text: '登場キャラ数：１' };
+  assert.doesNotMatch(prompt(), /各セルは別人/);
+  assert.match(prompt(), /キャラクターの特徴を固定してください/);
+  work.characterDesign = {};
+  series.settings.rules = '登場人物の構成：成人女性のみ';
+  assert.doesNotMatch(prompt(), /各セルは別人/);
+  series.settings.rules = '登場キャラ数：３人';
+  assert.match(prompt(), /各セルは別人/);
+  series.settings.rules = '';
+  series.characterDesign.text = '登場人物の人数：2人';
+  assert.match(prompt(), /各セルは別人/);
+});
