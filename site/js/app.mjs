@@ -238,11 +238,11 @@ async function start() {
       return { ...previewDesign(text, series, work, { offerShared: Boolean(series.settings.name) }),
         siblingCount: [...tables.works.values()].filter(row => row.seriesId === work.seriesId && row.id !== work.id).length };
     },
-    async applyImport(plan, keeps, shared) {
+    async applyImport(plan, keeps, shared, selectedNumbers) {
       requireValue(!busy, '別の保存操作の完了後にもう一度お試しください。');
       requireValue(tables.series.get(plan.series.id) === plan.series && tables.works.get(plan.work.id) === plan.work,
         '確認後に作品またはシリーズが更新されました。内容を確認し直してください。');
-      const { series, work } = applyDesign(plan, keeps, shared);
+      const { series, work } = applyDesign(plan, keeps, shared, selectedNumbers);
       const changes = {};
       if (series !== plan.series) changes.series = [series];
       if (work !== plan.work) changes.works = [work];

@@ -130,81 +130,133 @@ export function importView(work, commands, targetNumber) {
   const box = errorBox();
   const result = el('p', { role: 'status' });
   const preview = el('section', { 'aria-label': '取込確認' });
-  bindDraft(field, key, commands, () => { preview.replaceChildren(); message(box); });
-  return [title('設計JSONを取り込む'), card(
-    targetNumber ? note(targetNumber + ' のみ更新します。シリーズの決めごとと他の番号は保持します。') : null,
-    note(work.name + '・' + work.count + '個。series、set、emojis を含むJSONを貼り付けてください。'),
-    note('初回は全番号が必要です。一括更新では更新する番号だけを含め、省略した番号は保持できます。空文字・null は使わず「該当なし」等を入力してください。'),
-    note(hasDesign(work) ? 'このセットは部分更新できます。' : 'このセットの初回取込には ' + work.count + ' 件が必要です。'),
-    labeled('設計JSONの貼り付け', field), button('内容を確認', () => {
-      preview.replaceChildren();
-      message(box);
-      result.textContent = '';
-      try {
-        const plan = commands.previewImport(work.id, field.value);
-        if (targetNumber && (plan.groups.length !== 1 || plan.groups[0].number !== targetNumber)) {
-          throw new Error(targetNumber + ' の設計だけを含むJSONを貼り付けてください。');
-        }
-        if (targetNumber) {
-          plan.seriesChanges = [];
-          plan.setChanges = [];
-          plan.sharedCandidates = [];
-        }
-        const keeps = new Set();
-        if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
-        if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
-        const namesDiffer = keeps.size > 0;
-        const updating = hasDesign(plan.work);
-        let keepingReferenceChanges = false;
+  const pageTitle = title('設計JSONを取り込む');
+  const hint = note('');
+  const file = el('input', { type: 'file', accept: '.json,application/json' });
+  const fileLabel = labeled('設計JSONファイルを選ぶ', file);
+  function updatePage(current) {
+    const updating = hasDesign(current);
+    pageTitle.textContent = updating && !targetNumber ? '個別設計を再取り込み' : '設計JSONを取り込む';
+    hint.textContent = updating ? '更新する番号だけを含められます。' : '初回は全番号が必要です。空欄は「該当なし」等で入力してください。';
+    fileLabel.hidden = !updating || Boolean(targetNumber);
+  }
+  updatePage(work);
+  let inputVersion = 0;
+  const check = button('内容を確認', showPreview, 'primary');
+  bindDraft(field, key, commands, () => {
+    inputVersion++;
+    preview.replaceChildren();
+    message(box);
+    check.disabled = false;
+  });
+  file.addEventListener('change', async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    const version = ++inputVersion;
+    preview.replaceChildren();
+    message(box);
+    check.disabled = true;
+    try {
+      const text = await selected.text();
+      if (version !== inputVersion) return;
+      field.value = text;
+      field.dispatchEvent(new Event('input'));
+    } catch {
+      if (version === inputVersion) message(box, new Error('設計JSONファイルを読み込めませんでした。'));
+    } finally {
+      if (version === inputVersion) check.disabled = false;
+      file.value = '';
+    }
+  });
+  function showPreview() {
+    preview.replaceChildren();
+    message(box);
+    result.textContent = '';
+    try {
+      const plan = commands.previewImport(work.id, field.value);
+      const updating = !targetNumber && hasDesign(plan.work);
+      if (targetNumber && (plan.groups.length !== 1 || plan.groups[0].number !== targetNumber)) {
+        throw new Error(targetNumber + ' の設計だけを含むJSONを貼り付けてください。');
+      }
+      if (targetNumber) {
+        plan.seriesChanges = [];
+        plan.setChanges = [];
+        plan.sharedCandidates = [];
+      }
+      const keeps = new Set();
+      if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
+      if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
+      const namesDiffer = keeps.size > 0;
+      const selectedNumbers = updating ? new Set() : undefined;
+      if (updating) {
         for (const [group, changes] of [['series', plan.seriesChanges], ['set', plan.setChanges]]) {
-          for (const { key } of changes) {
-            if (updating && Object.hasOwn(referenceLabels, key)) {
-              keeps.add(group + ':' + key);
-              keepingReferenceChanges = true;
-            }
-          }
+          for (const { key } of changes) keeps.add(group + ':' + key);
         }
-        const seriesChoices = plan.seriesChanges.length
-          ? card(heading(plan.series.settings.name ? 'シリーズの決めごとの差分' : '作品の決めごととの差分'),
-            plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
-            choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
-        const setChoices = plan.setChanges.length
-          ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
-        const shared = new Set();
-        const sharedChoices = plan.sharedCandidates.length ? card(heading('シリーズ共通の設定に追加する（任意）'),
-          note('このJSONには作品セットの設定があります。下で選ぶと、同じ値を今後のシリーズ共通設定にも使えます。選ばなくてもこのセットは制作できます。'),
-          plan.siblingCount ? note('シリーズ内の他の ' + plan.siblingCount + ' セットでも、シリーズ共通の設定を使う項目に反映されます。') : null,
-          ...plan.sharedCandidates.map(({ key, value }) => labeled(referenceLabels[key] + ' — ' + referenceValues[key][value],
-            el('input', { type: 'checkbox', onchange: event => {
-              if (event.target.checked) shared.add(key); else shared.delete(key);
-            } })))) : null;
-        const confirm = button('この内容で一括更新', async event => {
-          const target = event.currentTarget;
-          target.disabled = true;
-          field.disabled = true;
-          try {
-            const saved = await commands.applyImport(plan, keeps, shared);
-            preview.replaceChildren();
-            if (saved) {
-              commands.setDraft(key, '');
-              if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
-              field.value = '';
-            }
-            result.textContent = plan.groups.length + '件を完成扱いに更新しました。' + keeps.size
-              + '項目を保持しました。' + (saved ? '端末に保存しました。' : '画面上部で保存状態を確認してください。');
-          } catch (error) { message(box, error); }
-          finally { target.disabled = false; field.disabled = false; }
-        }, 'primary');
-        preview.append(heading('取込確認'), note([plan.series.settings.name, plan.work.name].filter(Boolean).join(' › ') + '・' + work.count + '個'),
-          note(plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
-          (namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null) ?? '',
-          keepingReferenceChanges ? note('中心に描くものと参照画像の設定は、初期選択では現在の内容を保持します。変更する項目は「反映する」を選んでください。') : null,
-          seriesChoices ?? '', setChoices ?? '', sharedChoices,
-          ...plan.groups.map(group => el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'),
-            group.changes.length ? choices(group.changes, group.number, designLabels, keeps, { textMode: textModes }) : note('入力欄の差分はありません。対象番号は完成扱いになります。'))),
-          note('更新対象の番号は完成扱いになります。差分は各番号を開くと選択できます。'), confirm);
-      } catch (error) { message(box, error); }
-    }, 'primary'), box, result), preview, actions(targetNumber ? link('画像調整に戻る', routes.image(work, targetNumber)) : link('作品セットに戻る', routes.work(work)))];
+      }
+      const seriesChoices = plan.seriesChanges.length
+        ? card(heading(plan.series.settings.name ? 'シリーズの決めごとの差分' : '作品の決めごととの差分'),
+          plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
+          choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
+      const setChoices = plan.setChanges.length
+        ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
+      const shared = new Set();
+      const sharedChoices = plan.sharedCandidates.length ? card(heading('シリーズ共通の設定に追加する（任意）'),
+        note('このJSONには作品セットの設定があります。下で選ぶと、同じ値を今後のシリーズ共通設定にも使えます。選ばなくてもこのセットは制作できます。'),
+        plan.siblingCount ? note('シリーズ内の他の ' + plan.siblingCount + ' セットでも、シリーズ共通の設定を使う項目に反映されます。') : null,
+        ...plan.sharedCandidates.map(({ key, value }) => labeled(referenceLabels[key] + ' — ' + referenceValues[key][value],
+          el('input', { type: 'checkbox', onchange: event => {
+            if (event.target.checked) shared.add(key); else shared.delete(key);
+          } })))) : null;
+      const confirm = button('この内容で一括更新', async event => {
+        if (selectedNumbers?.size === 0 && keeps.size === plan.seriesChanges.length + plan.setChanges.length) {
+          result.textContent = '反映する変更が選ばれていません。';
+          return;
+        }
+        const target = event.currentTarget;
+        target.disabled = true;
+        field.disabled = file.disabled = check.disabled = true;
+        try {
+          const saved = await commands.applyImport(plan, keeps, shared, selectedNumbers);
+          preview.replaceChildren();
+          updatePage(commands.getWork(work.id));
+          if (saved) {
+            commands.setDraft(key, '');
+            if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
+            field.value = '';
+          }
+          const summary = updating ? selectedNumbers.size + '件の個別設計を反映しました。'
+            : plan.groups.length + '件を完成扱いに更新しました。';
+          result.textContent = summary + keeps.size + '項目を保持しました。'
+            + (saved ? '端末に保存しました。' : '画面上部で保存状態を確認してください。');
+        } catch (error) { message(box, error); }
+        finally { target.disabled = field.disabled = file.disabled = check.disabled = false; }
+      }, 'primary');
+      preview.append(heading('取込確認'), note([plan.series.settings.name, plan.work.name].filter(Boolean).join(' › ') + '・' + work.count + '個'),
+        note(updating ? '反映する番号と共通設定を選んでください。初期状態では現在の内容を保持します。'
+          : plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
+        namesDiffer ? note('入力側と現在の名前が異なります。初期選択は現在の名前を保持します。') : null,
+        seriesChoices ?? '', setChoices ?? '', sharedChoices,
+        ...plan.groups.map(group => {
+          const details = el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'));
+          if (!group.changes.length) details.append(note('入力欄の差分はありません。'));
+          else if (updating) {
+            const toggle = el('input', { type: 'checkbox', onchange: event => {
+              if (event.target.checked) selectedNumbers.add(group.number);
+              else selectedNumbers.delete(group.number);
+            } });
+            details.append(labeled(group.number + ' の設計を反映する', toggle),
+              el('ul', { class: 'stack' }, group.changes.map(change => changeItem(change, designLabels, { textMode: textModes }))));
+          } else details.append(choices(group.changes, group.number, designLabels, keeps, { textMode: textModes }));
+          return details;
+        }), confirm);
+    } catch (error) { message(box, error); }
+  }
+  return [pageTitle, card(
+    targetNumber ? note(targetNumber + ' のみ更新します。シリーズの決めごとと他の番号は保持します。') : null,
+    note(work.name + '・' + work.count + '個。series、set、emojis を含むJSONを指定してください。'),
+    hint, labeled('設計JSONの貼り付け', field), fileLabel,
+    check, box, result), preview,
+    actions(targetNumber ? link('画像調整に戻る', routes.image(work, targetNumber)) : link('作品セットに戻る', routes.work(work)))];
 }
 
 export function exportView(series, work) {

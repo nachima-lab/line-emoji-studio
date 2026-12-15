@@ -188,3 +188,40 @@ test('シリーズ名を省略した設計と任意の文字区分は控えを�
   data.emojis[0].textMode = 'invalid';
   assert.throws(() => parseDesign(JSON.stringify(data), work), /001：textMode/);
 });
+
+test('再取込は選択番号と共通設定だけを更新し、画像・文字入れ・公開情報を保持する', async () => {
+  const data = JSON.parse(await input());
+  const { series: baseSeries, work: empty } = fixture();
+  const initial = applyDesign(previewDesign(JSON.stringify(data), baseSeries, empty), new Set());
+  const series = { ...initial.series, imageIds: ['reference'] };
+  const work = {
+    ...initial.work, imageIds: ['artwork'], publication: { titles: { ja: '正式タイトル' } },
+    designs: initial.work.designs.map((item, i) => i ? item : {
+      ...item, imageId: 'artwork', imageReview: 'ok',
+      imageProduction: { settings: { textParts: [{ text: '保存済みの文字' }] }, fixMemo: '保存済みのメモ' }
+    })
+  };
+  data.emojis = data.emojis.slice(0, 2);
+  data.emojis[0].phrase = '反映する文言';
+  data.emojis[0].textMode = 'manual';
+  data.emojis[1].phrase = '保持する文言';
+  data.series.style = '反映する画風';
+  data.series.rules = '保持する共通ルール';
+  const plan = previewDesign(JSON.stringify(data), series, work);
+  const retained = applyDesign(plan, new Set(['series:style', 'series:rules']), new Set(), new Set());
+  assert.equal(retained.series, series);
+  assert.equal(retained.work, work);
+  const { series: updatedSeries, work: updated } = applyDesign(plan, new Set(['series:rules']), new Set(), new Set(['001']));
+  assert.equal(updatedSeries.settings.style, '反映する画風');
+  assert.equal(updatedSeries.settings.rules, series.settings.rules);
+  assert.equal(updatedSeries.imageIds, series.imageIds);
+  assert.equal(updated.designs[0].phrase, '反映する文言');
+  assert.equal(updated.designs[0].textMode, 'manual');
+  assert.equal(updated.designs[0].imageProduction, work.designs[0].imageProduction);
+  assert.equal(updated.designs[0].imageId, 'artwork');
+  assert.equal(updated.designs[0].imageReview, 'ok');
+  assert.equal(updated.designs[1], work.designs[1]);
+  assert.equal(updated.publication, work.publication);
+  data.set.count = 16;
+  assert.throws(() => previewDesign(JSON.stringify(data), series, work), /現在の作品は 8 個、JSONは 16 個/);
+});

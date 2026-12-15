@@ -284,7 +284,7 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
     actions(work.designs.some(item => item.number === work.lastImageNumber && item.imageId)
       ? link('続きから再開（' + work.lastImageNumber + '）', routes.image(work, work.lastImageNumber)) : null,
       link('画像一覧を開く', routes.review(work)), link(letteringLabel, routes.lettering(work), 'button')), note(letteringHint),
-    actions(link('ChatGPTの答えを取り込む', routes.import(work)),
+    actions(link(hasDesign(work) ? '個別設計を再取り込み' : 'ChatGPTの答えを取り込む', routes.import(work)),
       link('設計JSONを書き出す', routes.export(work)), restyleCopy, restyleStatus), restyleFallback,
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
     referenceSettings('works', work, commands, series, undefined, guideOpen),

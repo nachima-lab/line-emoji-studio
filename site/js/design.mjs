@@ -68,11 +68,12 @@ export function parseDesign(text, work) {
   const missing = ['series', 'set', 'emojis'].filter(key => !Object.hasOwn(data, key));
   requireValue(!missing.length, 'トップレベルに不足しています — ' + missing.join('、')
     + '。絵文字・スタンプとも配列キーは emojis です。');
+  const count = data.set?.count;
+  requireValue(Number.isInteger(count), 'set.count に現在のセットの個数を数値で指定してください。');
+  requireValue(count === work.count, '個数が一致しません。現在の作品は ' + work.count + ' 個、JSONは ' + count + ' 個です。現在の個数に合わせてください。');
   const series = { ...readSeries(data.series),
     ...readReferenceFields(data.series, seriesReferenceKeys, 'series') };
   const set = { ...readFields(data.set, ['name'], 'set'), ...readReferenceFields(data.set, workReferenceKeys, 'set') };
-  requireValue(Number.isInteger(data.set.count), 'set.count に現在のセットの個数を数値で指定してください。');
-  requireValue(data.set.count === work.count, '個数が一致しません。set.count は ' + data.set.count + '、現在のセットは ' + work.count + ' 個です。');
   requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
   const existing = new Set(work.designs.map(item => item.number));
   const seen = new Set();
@@ -161,7 +162,7 @@ export function previewDesign(text, series, work, { offerShared = false } = {}) 
   };
 }
 
-export function applyDesign(plan, keeps, shared = new Set()) {
+export function applyDesign(plan, keeps, shared = new Set(), selectedNumbers) {
   const accepted = (changes, group) => Object.fromEntries(changes
     .filter(change => !keeps.has(group + ':' + change.key)).map(change => [change.key, change.to]));
   const groups = new Map(plan.groups.map(group => [group.number, group.changes]));
@@ -176,9 +177,10 @@ export function applyDesign(plan, keeps, shared = new Set()) {
     if (Object.hasOwn(seriesEdits, 'name')) delete series.draftName;
   }
   const designs = plan.work.designs.map(item => {
-    if (!groups.has(item.number)) return item;
+    if (!groups.has(item.number) || (selectedNumbers && !selectedNumbers.has(item.number))) return item;
     const changes = groups.get(item.number);
     const edits = accepted(changes, item.number);
+    if (selectedNumbers) return appendDesignChange(item, edits, 'import');
     const revised = appendDesignChange(item, { ...edits, complete: true }, 'import');
     if (Object.keys(edits).length && revised.imageProduction?.fixMemo) {
       const { fixMemo, ...imageProduction } = revised.imageProduction;

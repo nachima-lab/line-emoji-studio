@@ -194,7 +194,7 @@ async function downloadBytes(page, name) {
   return { filename: download.suggestedFilename(), bytes: await readFile(await download.path()) };
 }
 async function importJSON(page, json) {
-  await page.getByRole('link', { name: 'ChatGPTの答えを取り込む' }).click();
+  await page.getByRole('link', { name: /^(ChatGPTの答えを取り込む|個別設計を再取り込み)$/ }).click();
   await page.getByLabel('設計JSONの貼り付け').fill(json);
   await page.getByRole('button', { name: '内容を確認', exact: true }).click();
 }
@@ -276,7 +276,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   incoming.series.name = '入力側のシリーズ';
   incoming.set.name = '入力側の作品';
   await importJSON(page, JSON.stringify(incoming));
-  await expect(main(page).getByText('その他 7 件はそのまま保持', { exact: false })).toBeVisible();
+  await expect(main(page).getByText('初期状態では現在の内容を保持します。', { exact: false })).toBeVisible();
   const pasteUrl = page.url();
   await page.getByRole('link', { name: '作品セットに戻る' }).click();
   await expect(page.locator('#notice')).toBeHidden();
@@ -286,9 +286,9 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   await expect(main(page).getByLabel('シリーズ名の反映方法')).toHaveValue('keep');
   await expect(main(page).getByLabel('作品セット名の反映方法')).toHaveValue('keep');
   await main(page).getByText('001 の差分', { exact: false }).click();
-  await page.getByLabel('文言の反映方法').selectOption('keep');
+  await expect(page.getByLabel('001 の設計を反映する')).not.toBeChecked();
   await page.getByRole('button', { name: 'この内容で一括更新' }).click();
-  await expect(main(page).getByText('3項目を保持しました。', { exact: false })).toBeVisible();
+  await expect(main(page).getByText('反映する変更が選ばれていません。', { exact: false })).toBeVisible();
   await page.goto(seriesUrl);
   await openPanel(page, '決めごとを開く');
   await page.getByLabel('色', { exact: true }).fill('別のシリーズ共通色');
@@ -297,7 +297,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   await openPanel(page, '各番号の設計を開く');
   await main(page).locator('.design-list a').first().click();
   await expect(page.getByLabel('文言', { exact: true })).toHaveValue('手動入力');
-  await expect(page.getByLabel('メインカラー')).toHaveValue('#E74C3C');
+  await expect(page.getByLabel('メインカラー')).toHaveValue('');
   await expect(page.getByLabel('この画像の設計を完成にする')).toBeChecked();
   await expect(page.getByLabel('文字なし', { exact: true })).toBeChecked();
   await page.getByText('この番号の変更履歴（日時・変更前後）').click();
@@ -320,7 +320,7 @@ test('手動編集と下書きを保持し、再取込で項目ごとに反映�
   const { bytes } = await downloadBytes(page, 'バックアップZIPを書き出す');
   const zip = await JSZip.loadAsync(bytes);
   const manifest = JSON.parse(await zip.file('design.json').async('string'));
-  expect(manifest.work.designs[0].history.map(entry => entry.source)).toEqual(['manual', 'manual', 'manual', 'import']);
+  expect(manifest.work.designs[0].history.map(entry => entry.source)).toEqual(['manual', 'manual', 'manual']);
 });
 
 referenceTest('シリーズ貼り付け・参照画像CRUD・設定と画像のZIP互換', async ({ page }) => {
@@ -641,4 +641,64 @@ test('途中の作品から別画風の相談文を1タップでコピーでき�
   await expect(copy).toHaveCount(1);
   await copy.click();
   await expect.poll(() => page.evaluate(() => window.restyleCopied)).toContain('{"番号":"001","文言":"ありがとう","使用場面":"お礼","構図":"手を振る"}');
+});
+
+referenceTest('再取り込みで個数違いを止め、ファイルから選択した番号と共通設定だけを更新する', async ({ page }) => {
+  referenceTest.setTimeout(90000);
+  await page.goto('./');
+  await page.getByRole('link', { name: 'バックアップZIPを読み込む' }).click();
+  await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles(
+    new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
+  await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
+  const entry = page.getByRole('link', { name: '個別設計を再取り込み', exact: true });
+  await expect(entry).toHaveCount(1);
+  const snapshot = () => page.evaluate(async () => {
+    const { repository, openDatabase } = await import('./js/db.mjs');
+    const { designDocument } = await import('./js/design.mjs');
+    const db = await openDatabase();
+    try {
+      const { series: [series], works: [work], images } = await repository(db).load();
+      return { series, work, imageIds: images.map(image => image.id), json: designDocument(series, work, new Set(['001', '002'])) };
+    } finally { db.close(); }
+  });
+  const before = await snapshot();
+  const input = structuredClone(before.json);
+  input.set.count = 16;
+  await entry.click();
+  const preview = page.getByRole('button', { name: '内容を確認', exact: true });
+  await page.getByLabel('設計JSONの貼り付け').fill(JSON.stringify(input));
+  await preview.click();
+  await expect(page.getByRole('alert')).toContainText('現在の作品は 8 個、JSONは 16 個');
+  await expect(page.getByRole('button', { name: 'この内容で一括更新' })).toHaveCount(0);
+  expect(await snapshot()).toEqual(before);
+
+  input.set.count = 8;
+  input.series.style = '確認用の画風';
+  input.series.rules = '反映しない共通ルール';
+  input.emojis[0].phrase = '変更する文言';
+  input.emojis[1].phrase = '反映しない文言';
+  await page.getByLabel('設計JSONファイルを選ぶ').setInputFiles({
+    name: 'update.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(input))
+  });
+  await expect(page.getByLabel('設計JSONの貼り付け')).toHaveValue(JSON.stringify(input));
+  await preview.click();
+  for (const number of ['001', '002']) {
+    await page.getByText(number + ' の差分', { exact: false }).click();
+    await expect(page.getByLabel(number + ' の設計を反映する')).not.toBeChecked();
+  }
+  await expect(page.getByText('変更後 — 変更する文言')).toBeVisible();
+  await expect(page.getByLabel('絵柄の反映方法')).toHaveValue('keep');
+  await page.getByLabel('絵柄の反映方法').selectOption('apply');
+  await page.getByLabel('001 の設計を反映する').check();
+  await page.getByRole('button', { name: 'この内容で一括更新' }).click();
+  await expect(page.getByText(/1件の個別設計を反映しました。.*端末に保存しました。/)).toBeVisible();
+  const after = await snapshot();
+  expect(after.work.publication).toEqual(before.work.publication);
+  expect(after.imageIds).toEqual(before.imageIds);
+  expect(after.series.imageIds).toEqual(before.series.imageIds);
+  expect(after.work.designs[0]).toMatchObject({
+    phrase: '変更する文言', imageId: before.work.designs[0].imageId, imageProduction: before.work.designs[0].imageProduction
+  });
+  expect(after.work.designs[1]).toEqual(before.work.designs[1]);
+  expect(after.series.settings).toEqual({ ...before.series.settings, style: '確認用の画風' });
 });
