@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { hitTextBox, constrainTextPosition } from '../site/js/text-geometry.mjs';
 import { createTextPart, presetStyle, recentTextStyle, rememberTextColor } from '../site/js/text-model.mjs';
-import { layoutText } from '../site/js/text-render.mjs';
+import { drawTextParts, layoutText } from '../site/js/text-render.mjs';
 import { fonts } from '../site/js/text-fonts.mjs';
 import { duplicateBackup, exportBackup, inspectBackup } from '../site/js/backup.mjs';
 
@@ -111,57 +111,41 @@ test('version 1 backups retain optional lettering layers, separate histories and
   assert.equal(restored.works[0].designs[0].imageProduction.settings.textParts[0].layer, 'back');
 });
 
-test('vertical punctuation and small kana align their ink to the cell top right across font metrics', () => {
-  const text = '、。っゃゅょぁぃぅぇぉゕゖヵヶㇰびぱ！？';
-  const part = { ...createTextPart(undefined, text), direction: 'vertical', size: 100, letterSpacing: 0 };
-  const target = [...text.slice(0, -4)];
-  for (const [right, ascent] of [[7, -28], [28, 16], [-5, 9]]) {
-    const measured = [];
-    const { glyphs } = layoutText(part, () => 100, char => {
-      measured.push(char);
-      return { actualBoundingBoxLeft: 40 - right, actualBoundingBoxRight: right,
-        actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: 50 - ascent };
-    });
-    assert.deepEqual(measured, target);
-    let top = 0;
-    for (const { char, x, y, angle } of glyphs) {
-      if (target.includes(char)) {
-        const stroke = part.outline.width;
-        assert.ok(Math.abs(x + right + stroke - 93) < 1e-9);
-        assert.ok(Math.abs(y - ascent - stroke - (top + 7)) < 1e-9);
-      } else {
-        assert.equal(x, 50);
-        assert.equal(y, top + 50);
-      }
-      assert.equal(angle, 0);
-      top += '、。'.includes(char) ? Math.max(60, 64 + 2 * part.outline.width) : target.includes(char)
-        ? Math.max(68, 64 + 2 * part.outline.width) : 100;
-    }
-    layoutText({ ...part, direction: 'horizontal' }, () => 100, () => assert.fail('horizontal ink bounds must not be queried'));
+test('vertical marks use fixed em placement, scale and consecutive-kana advances', () => {
+  for (const size of [41, 60]) {
+    const part = { ...createTextPart(undefined, 'び、びびって\nないし！'), direction: 'vertical',
+      size, letterSpacing: -1, lineHeight: 1.1, align: 'left' };
+    const measure = () => assert.fail('Japanese vertical glyphs do not require font metrics');
+    const { glyphs } = layoutText(part, measure);
+    const comma = glyphs[1];
+    const small = glyphs.find(glyph => glyph.small);
+    assert.ok(Math.abs(comma.x - size * 1.89) < 1e-9);
+    assert.ok(Math.abs(comma.y - (size * 1.08 - 1)) < 1e-9);
+    assert.equal(comma.scale, 1.2);
+    assert.equal(comma.columnLeft, size * 1.1);
+    assert.ok(Math.abs(small.x - size * 1.67) < 1e-9);
+    assert.equal(small.scale, .8);
+    assert.equal(glyphs.at(-1).x, size / 2);
+    const repeat = layoutText({ ...part, text: 'ひぃぃ！' }, measure).glyphs;
+    assert.ok(Math.abs(repeat[2].y - repeat[1].y - (size * .66 - 1)) < 1e-9);
   }
 });
 
-test('41px two-column lettering fits punctuation and small kana with an outline', () => {
-  const part = { ...createTextPart(undefined, 'び、びびって\nないし！'), direction: 'vertical',
-    size: 41, letterSpacing: -1, lineHeight: 1.1, align: 'left', outline: { enabled: true, width: 2 } };
-  const comma = { actualBoundingBoxLeft: 7, actualBoundingBoxRight: 6,
-    actualBoundingBoxAscent: -7, actualBoundingBoxDescent: 20 };
-  const small = { actualBoundingBoxLeft: 13, actualBoundingBoxRight: 14,
-    actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 16 };
-  const { glyphs } = layoutText(part, () => 41, char => char === '、' ? comma : small);
-  const rightColumn = part.size * part.lineHeight;
-  for (const [char, top, advance, metrics] of [['、', 40, 24.6, comma], ['っ', 143.6, 33.74, small]]) {
-    const { x, y } = glyphs.find(glyph => glyph.char === char);
-    const stroke = part.outline.width;
-    assert.ok(x - metrics.actualBoundingBoxLeft - stroke >= rightColumn);
-    assert.ok(x + metrics.actualBoundingBoxRight + stroke < rightColumn + 41);
-    assert.ok(y - metrics.actualBoundingBoxAscent - stroke > top);
-    assert.ok(y + metrics.actualBoundingBoxDescent + stroke < top + advance - 1);
-  }
-  assert.equal(glyphs.at(-1).x, 20.5);
-
-  const repeat = layoutText({ ...part, text: 'ひぃぃ！' }, () => 41, () => small).glyphs;
-  const kanaStep = repeat[2].y - repeat[1].y;
-  assert.ok(kanaStep < 40);
-  assert.ok(kanaStep > small.actualBoundingBoxAscent + small.actualBoundingBoxDescent + 4);
+test('vertical kana preserves the outline and draws a fill-colored stroke before filling', () => {
+  const part = { ...createTextPart(undefined, '、ぃ'), direction: 'vertical', size: 60,
+    color: '#287748', outline: { enabled: true, width: 4, color: '#fff0c7' } };
+  const calls = [];
+  const ctx = {
+    save() {}, restore() {}, translate() {}, beginPath() {}, rect() {}, clip() {},
+    scale(x, y) { calls.push(['scale', x, y]); },
+    strokeText(char) { calls.push(['stroke', char, this.strokeStyle, this.lineWidth]); },
+    fillText(char) { calls.push(['fill', char]); },
+    measureText() { assert.fail('vertical placement must not query metrics'); }
+  };
+  drawTextParts(ctx, [part]);
+  assert.deepEqual(calls, [
+    ['scale', 1.2, 1.2], ['stroke', '、', '#fff0c7', 8], ['fill', '、'],
+    ['scale', .8, .8], ['stroke', 'ぃ', '#fff0c7', 10],
+    ['stroke', 'ぃ', '#287748', 60 * .035 / .8], ['fill', 'ぃ']
+  ]);
 });
