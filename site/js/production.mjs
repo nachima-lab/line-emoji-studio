@@ -170,3 +170,27 @@ export function reviewImage(item, to, result, manual = false, memo) {
   return { ...item, imageReview: to, imageProduction: { ...item.imageProduction, result, ...(memo !== undefined ? { fixMemo: memo } : {}),
     reviewHistory: reviewEntry(item, to, manual ? '画像を目視で確認した' : '確認状態を変更した', now()) } };
 }
+
+export const destinations = { bottomLeft: '左下', bottomRight: '右下', topLeft: '左上', topRight: '右上', center: '中央' };
+
+export function canPlaceImage(item, includeAdjusted = false) {
+  const settings = settingsFor(item);
+  return Boolean(item.imageId) && (includeAdjusted || (initialPosition(item) && !settings.edgePlacement
+    && (settings.compositionScale ?? 1) === 1));
+}
+
+// The scan provides the same measured bounds used by the single-image edge controls.
+export function placementPatch(frame, destination, settings) {
+  const { travel, margin, width, height, w, h, fit } = frame;
+  const center = destination === 'center';
+  const left = travel.left + margin, right = travel.right - margin;
+  const top = travel.top + margin, bottom = travel.bottom - margin;
+  const x = center ? (left + right) / 2 : destination.endsWith('Left') ? left : right;
+  const y = center ? (top + bottom) / 2 : destination.startsWith('top') ? top : bottom;
+  return { x: (x - (width - w) / 2) / fit, y: (y - (height - h) / 2) / fit,
+    ...(margin && settings.edgePlacement ? { edgePlacement: null } : {}) };
+}
+
+export function canBatchApprove(results) {
+  return results.length > 0 && results.every(result => result && !result.error && !result.blank);
+}

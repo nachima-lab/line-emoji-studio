@@ -186,7 +186,7 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await expect(first.getByText('確認状態 — OK')).toBeVisible();
   await first.getByRole('button', { name: 'この画像のチェックをやり直す' }).click();
   await expect(main(page).getByText('1件の判定が完了しました。', { exact: true })).toBeVisible();
-  await main(page).getByRole('button', { name: '番号を選ぶモードを開く' }).click();
+  await main(page).getByRole('button', { name: 'まとめて操作' }).click();
   await first.getByLabel('001 を選ぶ').check();
   await page.getByRole('button', { name: '選んだ画像を要修正にする' }).click();
   await expect(first.getByText('確認状態 — 要修正')).toBeVisible();

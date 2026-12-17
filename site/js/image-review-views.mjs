@@ -1,3 +1,4 @@
+import { recommendations } from './recommendations.mjs';
 import { adjustmentHistory } from './adjustment-history.mjs';
 import { effectiveFont } from './custom-fonts.mjs';
 import { textPreview } from './text-preview.mjs';
@@ -8,7 +9,7 @@ import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
-import { defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
+import { canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
@@ -440,7 +441,7 @@ export function imageEditor(series, work, item, commands, runtime) {
   controls();
   queueMicrotask(() => { if (surface.isConnected) void schedule(true); });
   const lettering = textEditor({
-    item, readParts: () => settingsFor(current()).textParts ?? [],
+    item, suggested: recommendations(work.textRecommendations), readParts: () => settingsFor(current()).textParts ?? [],
     readPresets: () => commands.getSeries(series.id).textPresets ?? [],
     readStyle: () => commands.getWork(work.id).lastTextStyle,
     readColors: channel => commands.getSeries(series.id)[channel === 'outline' ? 'recentOutlineColors' : 'recentTextColors'] ?? [],
@@ -661,10 +662,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     if (!selecting) return;
     const marked = [...selected];
     const enabled = marked.length > 0;
-    const canOK = enabled && marked.every(number => {
-      const assessed = records.get(number)?.output?.result;
-      return assessed && !assessed.error && !assessed.blank;
-    });
+    const canOK = canBatchApprove(marked.map(number => records.get(number)?.output?.result));
     const inside = button('選んだ画像を少し内側に収める', async () => {
       try {
         commands.changeFrames(work.id, marked, item => ({ scale: Math.max(.2, rounded(settingsFor(item).scale * .9)),
@@ -677,10 +675,18 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     const fix = button('選んだ画像を要修正にする', () => stateChange(marked, 'fix'));
     const prompt = button('選んだ画像の作り直し指示を作る', () => makePrompt(marked));
     inside.disabled = !enabled || running;
-    ok.disabled = !canOK;
+    ok.disabled = running || !canOK;
     fix.disabled = prompt.disabled = !enabled;
     selectionPanel.append(card(heading('選ぶ'), note(marked.length + '件を選択中。番号のチェック欄でも選べます。'),
-      actions(button('端に触れている画像だけ選ぶ', () => {
+      actions(button(selected.size === registered.length ? '全部解除' : '全部選択', () => {
+        const all = selected.size === registered.length;
+        selected.clear();
+        if (!all) {
+          onlyFix.checked = false;
+          for (const number of registered) selected.add(number);
+        }
+        draw();
+      }), button('端に触れている画像だけ選ぶ', () => {
         selected.clear();
         for (const [number, record] of records) if (record.output?.result?.edge || record.output?.result?.boundary) selected.add(number);
         result.textContent = selected.size + '件を選びました。';
@@ -691,6 +697,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
         result.textContent = selected.size + '件を選びました。';
         draw();
       })),
+      heading('一括配置'), note('選択に関係なく、登録画像全体が対象です。調整済みの画像は初期設定で除きます。'),
+      destinationField,
       heading('直す'), note(enabled ? '選んだ画像だけに適用します。空白・未判定の画像が含まれる場合は一括OKにできません。'
         : '一括操作を使うには画像を1件以上選んでください。'), actions(inside, ok, fix),
       heading('指示を作る'), note('選んだ番号の設計と判定結果を画像生成用の文章にまとめます。'), prompt));
@@ -763,6 +771,16 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   let previewGeneration = 0;
   let batchTargets;
   let shrinking = false;
+  let destination = '';
+  const destinationField = select('配置先を選んでプレビュー', 'destination', { '': '配置先を選択', ...destinations }, '');
+  destinationField.addEventListener('change', event => {
+    const value = event.target.value;
+    event.target.value = '';
+    if (value) openBatch(false, value);
+  });
+  const includeAdjusted = el('input', { type: 'checkbox', onchange: () => void previewBatch() });
+  const adjustedField = labeled('倍率・位置を調整済みの画像も含める', includeAdjusted);
+  const batchVerb = () => destination ? destinations[destination] + 'に配置' : shrinking ? '縮小' : '拡大';
   function clearBatch() {
     previewGeneration++;
     for (const url of batchUrls.splice(0)) runtime.release(url);
@@ -778,7 +796,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     scaleReport.textContent = '変更後のプレビューを作り直してください。';
   }
   for (const field of [scaleInput, reductionMode, percent]) field.addEventListener('input', updateBatchInputs);
-  const eligibleForBatch = row => shrinking ? canShrinkImage(row) : initialPosition(row) && (settingsFor(row).compositionScale ?? 1) === 1;
+  const eligibleForBatch = row => destination ? canPlaceImage(row, includeAdjusted.checked) : shrinking ? canShrinkImage(row) : initialPosition(row) && (settingsFor(row).compositionScale ?? 1) === 1;
   const confirmation = button('', async () => {
     if (!batchTargets || running) return;
     const eligible = workNow().designs.filter(row => batchTargets.has(row.number) && batchTargets.get(row.number).row === row
@@ -788,7 +806,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       scaleReport.textContent = '対象画像が変更されました。プレビューを作り直してください。';
       return;
     }
-    const verb = shrinking ? '縮小' : '拡大';
+    const verb = batchVerb();
     try {
       commands.changeFrames(work.id, eligible, row => batchTargets.get(row.number).patch);
       batchDialog.close();
@@ -810,7 +828,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     const automatic = shrinking && isAutomatic();
     const factor = shrinking ? percent.valueAsNumber / 100 : scaleInput.valueAsNumber;
     const valid = shrinking ? validCompositionScale(factor) && factor < 1 : factor >= 1.01 && factor <= 3;
-    if (!automatic && !valid) {
+    if (!destination && !automatic && !valid) {
       scaleReport.textContent = shrinking ? '20〜99%の値を入力してください。' : '1.01〜3倍の倍率を入力してください。';
       return;
     }
@@ -822,10 +840,12 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       if (!active()) return;
       const previous = records.get(row.number)?.output;
       const eligible = eligibleForBatch(row);
-      const adjustment = eligible ? (automatic ? automaticShrink(type, previous?.result) : factor) : null;
+      const adjustment = eligible && !destination ? (automatic ? automaticShrink(type, previous?.result) : factor) : null;
       let label = '出力の端に警告がある画像のみ対象';
       if (!eligible) {
         label = shrinking && (row.imageReview ?? 'pending') !== 'pending' ? '確認状態が未確認ではないため対象外' : '調整済み・対象外';
+      } else if (destination) {
+        label = batchVerb() + (canPlaceImage(row) ? '' : '（調整済みを含む）');
       } else if (adjustment != null) {
         label = shrinking ? rounded(adjustment * 100) + '%に縮小' : adjustment + '倍に拡大';
       }
@@ -833,20 +853,25 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       scaleGrid.append(tile);
       scaleReport.textContent = (index + 1) + '/' + rows.length + '件を確認中';
       try {
-        const patch = adjustment == null ? null : shrinking ? { compositionScale: adjustment } : { scale: adjustment };
+        const patch = destination && eligible ? placementPatch(previous.frame, destination, settingsFor(row))
+          : adjustment == null ? null : shrinking ? { compositionScale: adjustment } : { scale: adjustment };
         const output = patch ? await runtime.run({ blob: commands.getImage(row.imageId)?.original, type, settings: { ...settingsFor(row), ...patch } })
           : previous;
         if (!active()) return;
         if (!output?.png) throw new Error('画像を表示できません。');
         const url = runtime.url(output.png);
         batchUrls.push(url);
-        tile.append(el('img', { src: url, alt: row.number + ' の一括' + (shrinking ? '縮小' : '拡大') + 'プレビュー',
+        tile.append(el('img', { src: url, alt: row.number + ' の一括' + batchVerb() + 'プレビュー',
           class: 'image-checker review-output', width: output.result.width, height: output.result.height }));
-        if (patch && automatic && (hasOutputEdge(output.result) || output.result.blank)) {
+        if (patch && destination && reviseFrame(row, patch) === row) {
+          tile.append(note('すでに指定の位置にあるため対象外です。'));
+        } else if (patch && destination && output.result.blank) {
+          tile.append(note('空白のため対象外です。'));
+        } else if (patch && automatic && (hasOutputEdge(output.result) || output.result.blank)) {
           tile.append(note('端の警告を解消できなかったため対象外です。'));
         } else if (patch) {
           targets.set(row.number, { row, patch });
-          if (shrinking && hasOutputEdge(output.result)) tile.append(note('端の警告が残ります。'));
+          if ((destination || shrinking) && hasOutputEdge(output.result)) tile.append(note('端の警告が残ります。'));
           else if (shrinking && hasOutputEdge(previous?.result)) tile.append(note('提出画像の端の警告が解消しました。'));
         }
       } catch {
@@ -856,23 +881,30 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     }
     batchTargets = targets;
     confirmation.disabled = !targets.size;
-    scaleReport.textContent = targets.size + '件に' + (shrinking ? '縮小' : '拡大') + 'を適用できます。';
+    scaleReport.textContent = destination
+      ? targets.size + '件を' + batchVerb() + 'できます。対象外 ' + (rows.length - targets.size) + '件。'
+      : targets.size + '件に' + batchVerb() + 'を適用できます。';
   }
   const enlargement = labeled('共通の拡大率（倍）', scaleInput);
   const previewControl = button('', previewBatch);
-  batchDialog.append(batchTitle, batchHelp, enlargement, reductionMode, fixedInput,
+  batchDialog.append(batchTitle, batchHelp, adjustedField, enlargement, reductionMode, fixedInput,
     actions(previewControl, button('キャンセル', () => batchDialog.close())), scaleReport, scaleGrid, confirmation);
-  function openBatch(reduce) {
-    const verb = reduce ? '縮小' : '拡大';
-    if (running) { result.textContent = '画像の判定が終わってから一括' + verb + 'を開いてください。'; return; }
+  function openBatch(reduce, position = '') {
+    destination = position;
     shrinking = reduce;
+    const verb = batchVerb();
+    if (running) { result.textContent = '画像の判定が終わってから一括' + verb + 'を開いてください。'; return; }
+    includeAdjusted.checked = false;
+    adjustedField.hidden = !destination;
+    previewControl.hidden = Boolean(destination);
     batchTitle.textContent = '一括' + verb + 'のプレビュー';
     batchDialog.setAttribute('aria-label', batchTitle.textContent);
-    batchHelp.textContent = reduce ? '倍率と位置が初期値の未確認画像を、文字ごと中央に向けて縮小します。切り出しの境界の警告は別に確認してください。'
+    batchHelp.textContent = destination ? '登録画像全体が対象です。倍率は維持し、スタンプは余白ガイドに合わせます。変更した画像は未確認に戻ります。'
+      : reduce ? '倍率と位置が初期値の未確認画像を、文字ごと中央に向けて縮小します。切り出しの境界の警告は別に確認してください。'
       : '倍率1.00・X/Yとも0の画像だけを拡大します。確定するまで画像は変わりません。';
     previewControl.textContent = verb + '後をプレビューする';
     confirmation.textContent = 'プレビューの内容で一括' + verb + 'する';
-    enlargement.hidden = reduce;
+    enlargement.hidden = reduce || Boolean(destination);
     reductionMode.hidden = !reduce;
     fixedInput.hidden = !reduce || isAutomatic();
     batchDialog.showModal();
@@ -881,10 +913,10 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   const enlarge = button('未調整の画像を一括拡大する', () => openBatch(false));
   const shrink = button('未確認の画像を一括縮小する', () => openBatch(true));
   const registered = work.designs.filter(item => item.imageId).map(item => item.number);
-  const toggle = button('番号を選ぶモードを開く', event => {
+  const toggle = button('まとめて操作', event => {
     selecting = !selecting;
-    event.currentTarget.textContent = selecting ? '番号を選ぶモードを閉じる' : '番号を選ぶモードを開く';
-    result.textContent = selecting ? '一括操作する画像を選んでください。' : '番号の選択を閉じました。';
+    event.currentTarget.textContent = selecting ? 'まとめて操作を閉じる' : 'まとめて操作';
+    result.textContent = selecting ? '一括OKは画像を選択し、一括配置は配置先を選んでください。' : '番号の選択を閉じました。';
     draw();
   });
   draw();

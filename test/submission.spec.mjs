@@ -83,8 +83,8 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await expect(page.getByText('8件を登録しました。', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: '登録画像を調整・確認する' }).click();
   await expect(page.getByText('8件の判定が完了しました。')).toBeVisible();
-  await page.getByRole('button', { name: '番号を選ぶモードを開く' }).click();
-  for (let n = 1; n <= 8; n++) await page.getByLabel(String(n).padStart(3, '0') + ' を選ぶ', { exact: true }).check();
+  await page.getByRole('button', { name: 'まとめて操作' }).click();
+  await page.getByRole('button', { name: '全部選択', exact: true }).click();
   await page.getByRole('button', { name: '選んだ画像をOKにする' }).click();
   await expect(page.getByText('画像 8/8・OK 8/8', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '作品セットに戻る' }).click();

@@ -1,3 +1,4 @@
+import { recommendations } from './recommendations.mjs';
 import { createSeries, createWork, textModes, designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
 
 export const designLabels = {
@@ -74,6 +75,8 @@ export function parseDesign(text, work) {
   const series = { ...readSeries(data.series),
     ...readReferenceFields(data.series, seriesReferenceKeys, 'series') };
   const set = { ...readFields(data.set, ['name'], 'set'), ...readReferenceFields(data.set, workReferenceKeys, 'set') };
+  const suggested = recommendations(data.set.textRecommendations);
+  if (suggested) set.textRecommendations = suggested;
   requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
   const existing = new Set(work.designs.map(item => item.number));
   const seen = new Set();
@@ -108,7 +111,8 @@ export function designDocument(series, work, selected = null) {
   const fields = (source, keys) => Object.fromEntries(keys.map(key => [key, textValue(source[key])]));
   return {
     series: { ...fields(series.settings, series.settings.name ? seriesKeys : unnamedSeriesKeys), ...referenceFields(series, seriesReferenceKeys) },
-    set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys) },
+    set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys),
+      ...(work.textRecommendations ? { textRecommendations: work.textRecommendations } : {}) },
     emojis: work.designs.filter(item => !selected || selected.has(item.number))
       .map(item => ({ number: item.number, ...fields(item, designFields), ...referenceFields(item, ['textMode']) }))
   };
@@ -150,7 +154,9 @@ export function previewDesign(text, series, work, { offerShared = false } = {}) 
       ...differences(series.settings, referenceFields(incoming.series, seriesKeys)),
       ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
     ],
-    setChanges: differences({ ...referenceDefaults, ...work }, { name: incoming.set.name, ...referenceFields(incoming.set, workReferenceKeys) }),
+    setChanges: differences({ ...referenceDefaults, ...work }, { name: incoming.set.name, ...referenceFields(incoming.set, workReferenceKeys),
+      ...(incoming.set.textRecommendations && JSON.stringify(incoming.set.textRecommendations) !== JSON.stringify(work.textRecommendations)
+        ? { textRecommendations: incoming.set.textRecommendations } : {}) }),
     groups: incoming.emojis.map(({ number, ...values }) => {
       const item = byNumber.get(number);
       const inferred = noTextFrom(values.text);

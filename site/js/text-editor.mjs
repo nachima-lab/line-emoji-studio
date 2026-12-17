@@ -4,7 +4,7 @@ import { fonts, fontCSS, fetchTextFonts, installTextFonts } from './text-fonts.m
 import { createTextPart, presetStyle, recentTextStyle, validColor, validateTextParts } from './text-model.mjs';
 import { uuid, requireValue } from './model.mjs';
 
-export function textEditor({ item, readParts, readPresets, readStyle, readColors, rememberColor, readFonts, addFont, removeFont, renameFont, fontInUse, redrawPreview, commit, draft, savePresets, onSelection, getBox, dimensions }) {
+export function textEditor({ item, suggested, readParts, readPresets, readStyle, readColors, rememberColor, readFonts, addFont, removeFont, renameFont, fontInUse, redrawPreview, commit, draft, savePresets, onSelection, getBox, dimensions }) {
   const list = el('div');
   const fields = el('div');
   const panels = new Map([
@@ -127,6 +127,13 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
         input.value = value;
       } else accept(input.value.toUpperCase());
     } });
+    const candidates = suggested?.[channel === 'text' ? 'textColors' : 'outlineColors'] ?? [];
+    const recommended = candidates.map(({ name, hex }) => {
+      const swatch = button(name, () => accept(hex));
+      swatch.title = hex;
+      swatch.style.setProperty('--swatch', hex);
+      return swatch;
+    });
     const swatches = readColors(channel).map(color => button(label + 'に ' + color + ' を使う', () => accept(color)));
     swatches.forEach((swatch, index) => {
       const color = readColors(channel)[index];
@@ -135,6 +142,8 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
       swatch.style.setProperty('--swatch', color);
     });
     return el('div', {}, el('div', { class: 'text-editor-pair' }, labeled(label + 'のパレット', palette), labeled(label + 'コード', input)),
+      recommended.length ? el('div', {}, note('この作品のおすすめ'),
+        el('div', { class: 'text-swatches', role: 'group', 'aria-label': label + 'のおすすめ' }, ...recommended)) : null,
       swatches.length ? el('div', {}, note(label + 'で最近使った色'),
         el('div', { class: 'text-swatches', role: 'group', 'aria-label': label + 'で最近使った色' }, ...swatches)) : null);
   }
@@ -310,6 +319,12 @@ export function textEditor({ item, readParts, readPresets, readStyle, readColors
     text.maxLength = 500;
     text.addEventListener('change', () => edit({ text: text.value }, false, false));
     const choices = [...fonts, ...catalog(custom)];
+    const recommendedFont = fonts.find(row => row.name === suggested?.font);
+    if (recommendedFont) {
+      const index = choices.findIndex(row => row.id === recommendedFont.id);
+      if (index >= 0) choices.splice(index, 1);
+      choices.unshift({ ...recommendedFont, name: 'この作品のおすすめ — ' + recommendedFont.name });
+    }
     const missing = customFontId(part.fontId) && !choices.some(row => row.id === part.fontId);
     if (missing) choices.push({ id: part.fontId, name: '削除済みフォント（Noto Sans JPで代替）', weights: [400] });
     const font = choices.find(row => row.id === part.fontId);

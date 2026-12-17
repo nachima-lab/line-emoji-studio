@@ -236,3 +236,41 @@ test('再取込は選択番号と共通設定だけを更新し、画像・文�
   data.set.count = 16;
   assert.throws(() => previewDesign(JSON.stringify(data), series, work), /現在の作品は 8 個、JSONは 16 個/);
 });
+
+test('文字入れのおすすめは作品単位で取り込み、旧JSONで保持、差分だけの再取込にも対応', async () => {
+  const { series, work } = fixture();
+  const data = JSON.parse(await input());
+  const original = JSON.stringify(data);
+  const suggestion = { font: 'Kiwi Maru', textColors: [{ name: '墨色', hex: '#333333' }],
+    outlineColors: [{ name: '白', hex: '#FFFFFF' }] };
+  data.set.textRecommendations = suggestion;
+  const first = applyDesign(previewDesign(JSON.stringify(data), series, work), new Set());
+  assert.deepEqual(first.work.textRecommendations, suggestion);
+  assert.deepEqual(designDocument(first.series, first.work).set.textRecommendations, suggestion);
+  const update = text => {
+    const plan = previewDesign(text, first.series, first.work);
+    const { keeps, selectedNumbers } = defaultImportSelection(plan, true);
+    assert.equal(selectedNumbers.size, 0);
+    return applyDesign(plan, keeps, new Set(), selectedNumbers).work;
+  };
+  assert.equal(update(original), first.work);
+  assert.equal(update(JSON.stringify(data)), first.work);
+  suggestion.font = '不明';
+  suggestion.textColors.push({ name: '不正', hex: 'red' });
+  const next = update(JSON.stringify(data));
+  assert.deepEqual(next.textRecommendations, { textColors: [suggestion.textColors[0]], outlineColors: suggestion.outlineColors });
+  assert.deepEqual(next.designs, first.work.designs);
+  assert.equal(work.textRecommendations, undefined);
+});
+
+test('新規・既存の設計相談に同梱19書体と色の形式を掲載', async () => {
+  const { fonts } = await import('../site/js/text-fonts.mjs');
+  const { consultationPrompt, newSeriesPrompt } = await import('../site/js/consultation.mjs');
+  const { series, work } = fixture();
+  assert.equal(fonts.length, 19);
+  for (const prompt of [newSeriesPrompt(work.type), consultationPrompt('design', series, work)]) {
+    for (const value of [...fonts.map(row => row.name), 'set.textRecommendations', 'textColors', 'outlineColors', '#RRGGBB']) {
+      assert.ok(prompt.includes(value), value);
+    }
+  }
+});

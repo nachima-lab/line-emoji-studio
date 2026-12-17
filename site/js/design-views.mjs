@@ -5,7 +5,10 @@ import { el, link, title, heading, note, card, actions, button, labeled, errorBo
 
 const format = value => typeof value === 'boolean' ? (value ? 'オン' : 'オフ') : value || '（未入力）';
 function changeItem(change, labels, values) {
-  const display = value => format(values?.[change.key]?.[value] ?? value);
+  const display = value => change.key === 'textRecommendations' && value
+    ? [value.font, ...value.textColors.map(c => '文字色 ' + c.name + ' ' + c.hex),
+      ...value.outlineColors.map(c => '縁色 ' + c.name + ' ' + c.hex)].filter(Boolean).join('、')
+    : format(values?.[change.key]?.[value] ?? value);
   return el('li', {}, el('strong', {}, labels[change.key] ?? change.key),
     el('div', { class: 'diff-value' }, '変更前 — ' + display(change.from)),
     el('div', { class: 'diff-value' }, '変更後 — ' + display(change.to)));
@@ -190,7 +193,7 @@ export function importView(work, commands, targetNumber) {
           plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
           choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
       const setChoices = plan.setChanges.length
-        ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', ...referenceLabels }, keeps, referenceValues)) : null;
+        ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', textRecommendations: '文字入れのおすすめ', ...referenceLabels }, keeps, referenceValues)) : null;
       const shared = new Set();
       const sharedChoices = plan.sharedCandidates.length ? card(heading('シリーズ共通の設定に追加する（任意）'),
         note('このJSONには作品セットの設定があります。下で選ぶと、同じ値を今後のシリーズ共通設定にも使えます。選ばなくてもこのセットは制作できます。'),
@@ -218,7 +221,9 @@ export function importView(work, commands, targetNumber) {
           }
           const summary = updating ? selectedNumbers.size + '件の個別設計を反映しました。'
             : plan.groups.length + '件を完成扱いに更新しました。';
-          result.textContent = summary + keeps.size + '項目を保持しました。'
+          const appliedRecommendations = plan.setChanges.some(change => change.key === 'textRecommendations')
+            && !keeps.has('set:textRecommendations');
+          result.textContent = summary + (appliedRecommendations ? '文字入れのおすすめを反映しました。' : '') + keeps.size + '項目を保持しました。'
             + (saved ? '端末に保存しました。' : '画面上部で保存状態を確認してください。');
         } catch (error) { message(box, error); }
         finally { target.disabled = field.disabled = file.disabled = check.disabled = false; }
