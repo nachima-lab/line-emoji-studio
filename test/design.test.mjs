@@ -292,3 +292,41 @@ test('作品の書字方向・配置と縁なし候補を再取込しても文�
   assert.deepEqual(designDocument(next.series, next.work).set.textRecommendations,
     { textColors: [], ...data.set.textRecommendations });
 });
+
+test('部分取込は指定フィールドだけを反映し、画像と確認状態を維持する', () => {
+  const { series, work } = fixture();
+  const item = work.designs[0];
+  Object.assign(item, { imageId: 'registered', imageReview: 'ok', phrase: '旧文言',
+    imageProduction: { fixMemo: '保持', settings: { textParts: [{ text: '既存文字' }] } } });
+  work.textRecommendations = { font: 'Kiwi Maru', textColors: [{ name: '黒', hex: '#000000' }], outlineColors: [] };
+  const partial = { series: { style: '水彩' }, set: { textRecommendations: { direction: 'vertical' } },
+    emojis: [{ number: '001', phrase: '新文言', text: '文字なし' }] };
+  const plan = previewDesign(JSON.stringify(partial), series, work, { allowPartial: true });
+  const saved = applyDesign(plan, defaultImportSelection(plan, true).keeps);
+  assert.equal(plan.partial, true);
+  assert.deepEqual(saved.series.settings, { ...series.settings, style: '水彩' });
+  assert.equal(saved.work.name, work.name);
+  assert.deepEqual(saved.work.textRecommendations, { ...work.textRecommendations, direction: 'vertical' });
+  const { history, ...fields } = saved.work.designs[0];
+  const { history: oldHistory, ...original } = item;
+  assert.deepEqual(fields, { ...original, phrase: '新文言', text: '文字なし' });
+  assert.equal(saved.work.designs[1], work.designs[1]);
+  const rootPlan = previewDesign('{"textRecommendations":{"side":"right"}}', saved.series, saved.work, { allowPartial: true });
+  assert.equal(applyDesign(rootPlan, new Set()).work.textRecommendations.side, 'right');
+});
+
+test('部分取込では未知・保護項目、番号の不一致、誤った候補を拒否する', async () => {
+  const { series, work } = fixture();
+  const preview = data => previewDesign(JSON.stringify(data), series, work, { allowPartial: true });
+  for (const [data, error] of [
+    [{ set: { publication: {} } }, /取り込めません/],
+    [{ emojis: [{ number: '001', imageReview: 'ok' }] }, /取り込めません/],
+    [{ emojis: [{ number: '999', phrase: '文言' }] }, /この作品にありません/],
+    [{ textRecommendations: { textColors: [{ name: '赤', hex: 'red' }] } }, /#RRGGBB/],
+    [{ textRecommendations: { font: '不明' } }, /正式名/],
+    [{ series: { style: 3 } }, /文字列/]
+  ]) assert.throws(() => preview(data), error);
+  const full = JSON.parse(await input());
+  full.set.count = 16;
+  assert.throws(() => preview(full), /個数が一致しません/);
+});

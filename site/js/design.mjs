@@ -107,6 +107,97 @@ export function parseDesign(text, work) {
   return { series, set: { ...set, count: work.count }, emojis };
 }
 
+function containsFields(value, keys) {
+  return record(value) && keys.every(key => Object.hasOwn(value, key));
+}
+
+function partialObject(value, keys, label) {
+  requireValue(record(value) && Object.keys(value).length, label + 'には項目を1つ以上入れてください。');
+  for (const key of Object.keys(value)) {
+    requireValue(keys.includes(key), label + 'の「' + key + '」は取り込めません。');
+  }
+  return value;
+}
+
+function partialRecommendations(value, current) {
+  const colorKeys = ['textColors', 'outlineColors'];
+  partialObject(value, ['font', 'direction', 'side', ...colorKeys], '文字入れのおすすめ');
+  const normalized = recommendations(value);
+  for (const [key, field] of Object.entries(value)) {
+    if (colorKeys.includes(key)) {
+      requireValue(Array.isArray(field), key + 'には色候補の配列を入れてください。');
+      for (const row of field) partialObject(row, ['name', 'hex'], key + 'の色候補');
+      requireValue(field.length === (normalized?.[key]?.length ?? 0),
+        key + 'の各候補には色名 name とカラーコード hex（#RRGGBB）を入れてください。縁なしの場合は outlineColors で hex を null にできます。');
+    } else {
+      const hint = { font: '同梱フォントの正式名', direction: 'vertical または horizontal',
+        side: 'right、left、top、bottom、center のいずれか' };
+      requireValue(normalized?.[key] !== undefined, key + 'には' + hint[key] + 'を指定してください。');
+    }
+  }
+  const merged = { textColors: [], outlineColors: [], ...current };
+  for (const key of Object.keys(value)) merged[key] = normalized?.[key] ?? [];
+  return merged;
+}
+
+function parsePartialDesign(data, work) {
+  partialObject(data, ['series', 'set', 'emojis', 'textRecommendations'], '設計JSON');
+  const series = {};
+  const set = {};
+  const emojis = [];
+  if (Object.hasOwn(data, 'series')) {
+    const values = partialObject(data.series, [...seriesKeys, ...seriesReferenceKeys], 'シリーズ共通設定');
+    Object.assign(series, readFields(values, seriesKeys.filter(key => Object.hasOwn(values, key)), 'シリーズ共通設定'),
+      readReferenceFields(values, seriesReferenceKeys, 'series'));
+  }
+  if (Object.hasOwn(data, 'set')) {
+    const values = partialObject(data.set, ['name', 'count', ...workReferenceKeys, 'textRecommendations'], '作品セット');
+    if (Object.hasOwn(values, 'count')) {
+      requireValue(Number.isInteger(values.count), 'set.count は整数で入力してください。');
+      requireValue(values.count === work.count, '個数が一致しません。現在の作品は ' + work.count + ' 個、JSONは ' + values.count + ' 個です。');
+    }
+    Object.assign(set, readFields(values, Object.hasOwn(values, 'name') ? ['name'] : [], '作品セット'),
+      readReferenceFields(values, workReferenceKeys, 'set'));
+  }
+  const rootRecommendation = Object.hasOwn(data, 'textRecommendations');
+  const setRecommendation = Object.hasOwn(data.set ?? {}, 'textRecommendations');
+  requireValue(!(rootRecommendation && setRecommendation), '文字入れのおすすめは1か所だけに書いてください。');
+  if (rootRecommendation || setRecommendation) {
+    set.textRecommendations = partialRecommendations(
+      rootRecommendation ? data.textRecommendations : data.set.textRecommendations, work.textRecommendations);
+  }
+  if (Object.hasOwn(data, 'emojis')) {
+    requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
+    const existing = new Set(work.designs.map(item => item.number));
+    const seen = new Set();
+    for (const row of data.emojis) {
+      partialObject(row, ['number', ...designFields, 'textMode'], '個別設計');
+      const number = row.number;
+      requireValue(typeof number === 'string' && /^\d{3}$/.test(number), '個別設計の number は「001」のような3桁文字列で入力してください。');
+      requireValue(existing.has(number), '番号 ' + number + ' はこの作品にありません。');
+      requireValue(!seen.has(number), '番号 ' + number + ' が重複しています。');
+      const keys = designFields.filter(key => Object.hasOwn(row, key));
+      requireValue(keys.length || Object.hasOwn(row, 'textMode'), '番号 ' + number + ' に反映する項目がありません。');
+      const fields = readFields(row, keys, number);
+      if (Object.hasOwn(row, 'textMode')) {
+        requireValue(typeof row.textMode === 'string' && Object.hasOwn(textModes, row.textMode),
+          number + ' の textMode は ai、none、manual から選んでください。');
+        fields.textMode = row.textMode;
+      }
+      seen.add(number);
+      emojis.push({ number, ...fields });
+    }
+  }
+  requireValue(Object.keys(series).length || Object.keys(set).length || emojis.length, '反映できる設計項目がありません。');
+  return { series, set, emojis };
+}
+
+function isFullDesign(data) {
+  return record(data) && !Object.hasOwn(data, 'textRecommendations') && containsFields(data.series, unnamedSeriesKeys)
+    && containsFields(data.set, ['name', 'count']) && Array.isArray(data.emojis) && data.emojis.length > 0
+    && data.emojis.every(item => containsFields(item, ['number', ...designFields]));
+}
+
 export function designDocument(series, work, selected = null) {
   const fields = (source, keys) => Object.fromEntries(keys.map(key => [key, textValue(source[key])]));
   return {
@@ -140,35 +231,38 @@ export function appendDesignChange(item, edits, source, editSession) {
 const noTextFrom = text => /^(?:文字\s*(?:なし|無し|ナシ|不要)|テキスト\s*(?:なし|無し)|no\s*text)[。.]?$/i
   .test(text.normalize('NFKC').trim());
 
-export function previewDesign(text, series, work, { offerShared = false } = {}) {
-  const incoming = parseDesign(text, work);
+export function previewDesign(text, series, work, { offerShared = false, allowPartial = false } = {}) {
+  const data = allowPartial ? parse(text) : null;
+  const partial = allowPartial && !isFullDesign(data);
+  const incoming = partial ? parsePartialDesign(data, work) : parseDesign(text, work);
   const byNumber = new Map(work.designs.map(item => [item.number, item]));
-  const sharedCandidates = offerShared && !hasDesign(work)
+  const sharedCandidates = !partial && offerShared && !hasDesign(work)
     && ['series', 'both'].includes(incoming.set.referenceMode ?? work.referenceMode)
     ? seriesReferenceKeys.filter(key => !Object.hasOwn(incoming.series, key)
       && (!series[key] || series[key] === 'inherit') && incoming.set[key] && incoming.set[key] !== 'inherit')
       .map(key => ({ key, value: incoming.set[key] })) : [];
   return {
-    series, work, sharedCandidates,
+    series, work, sharedCandidates, partial,
     seriesChanges: [
       ...differences(series.settings, referenceFields(incoming.series, seriesKeys)),
       ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
     ],
-    setChanges: differences({ ...referenceDefaults, ...work }, { name: incoming.set.name, ...referenceFields(incoming.set, workReferenceKeys),
+    setChanges: differences({ ...referenceDefaults, ...work }, { ...referenceFields(incoming.set, ['name', ...workReferenceKeys]),
       ...(incoming.set.textRecommendations && JSON.stringify(incoming.set.textRecommendations) !== JSON.stringify(work.textRecommendations)
         ? { textRecommendations: incoming.set.textRecommendations } : {}) }),
     groups: incoming.emojis.map(({ number, ...values }) => {
       const item = byNumber.get(number);
-      const inferred = noTextFrom(values.text);
+      const inferred = !partial && noTextFrom(values.text);
       const edits = { ...values };
       // A legacy text value declaring no text also updates the explicit flag.
-      if (!values.textMode && !item.textMode && (inferred || noTextFrom(item.text))) edits.noText = inferred;
+      if (!partial && !values.textMode && !item.textMode && (inferred || noTextFrom(item.text))) edits.noText = inferred;
       return { number, changes: differences(item, edits) };
     })
   };
 }
 
 export function defaultImportSelection(plan, reimport) {
+  if (plan.partial) return { keeps: new Set(), selectedNumbers: undefined };
   const keeps = new Set();
   if (plan.seriesChanges.some(change => change.key === 'name')) keeps.add('series:name');
   if (plan.setChanges.some(change => change.key === 'name')) keeps.add('set:name');
@@ -196,7 +290,7 @@ export function applyDesign(plan, keeps, shared = new Set(), selectedNumbers) {
     if (!groups.has(item.number) || (selectedNumbers && !selectedNumbers.has(item.number))) return item;
     const changes = groups.get(item.number);
     const edits = accepted(changes, item.number);
-    if (selectedNumbers) return appendDesignChange(item, edits, 'import');
+    if (plan.partial || selectedNumbers) return appendDesignChange(item, edits, 'import');
     const revised = appendDesignChange(item, { ...edits, complete: true }, 'import');
     if (Object.keys(edits).length && revised.imageProduction?.fixMemo) {
       const { fixMemo, ...imageProduction } = revised.imageProduction;

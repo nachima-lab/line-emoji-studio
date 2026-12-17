@@ -142,7 +142,7 @@ export function importView(work, commands, targetNumber) {
   function updatePage(current) {
     const updating = hasDesign(current);
     pageTitle.textContent = updating && !targetNumber ? '個別設計を再取り込み' : '設計JSONを取り込む';
-    hint.textContent = updating ? '更新する番号だけを含められます。' : '初回は全番号が必要です。空欄は「該当なし」等で入力してください。';
+    hint.textContent = updating ? '文字入れのおすすめや、変更する設計項目だけを含むJSONも取り込めます。' : '初回は全番号が必要です。空欄は「該当なし」等で入力してください。';
     fileLabel.hidden = !updating || Boolean(targetNumber);
   }
   updatePage(work);
@@ -178,7 +178,7 @@ export function importView(work, commands, targetNumber) {
     message(box);
     result.textContent = '';
     try {
-      const plan = commands.previewImport(work.id, field.value);
+      const plan = commands.previewImport(work.id, field.value, !targetNumber && hasDesign(commands.getWork(work.id)));
       const updating = !targetNumber && hasDesign(plan.work);
       if (targetNumber && (plan.groups.length !== 1 || plan.groups[0].number !== targetNumber)) {
         throw new Error(targetNumber + ' の設計だけを含むJSONを貼り付けてください。');
@@ -189,13 +189,30 @@ export function importView(work, commands, targetNumber) {
         plan.sharedCandidates = [];
       }
       const { keeps, selectedNumbers } = defaultImportSelection(plan, updating);
+      const changedNumbers = plan.groups.filter(group => group.changes.length);
+      const total = plan.seriesChanges.length + plan.setChanges.length
+        + changedNumbers.reduce((sum, group) => sum + group.changes.length, 0);
+      if (plan.partial && !total) {
+        preview.append(note('現在の内容と同じため、反映する変更はありません。'));
+        return;
+      }
+      const showChanges = (changes, group, labels, values) => plan.partial
+        ? el('ul', { class: 'stack' }, changes.map(change => changeItem(change, labels, values)))
+        : choices(changes, group, labels, keeps, values);
+      const setLabels = { name: '作品セット名', textRecommendations: '文字入れのおすすめ', ...referenceLabels };
+      const seriesLabels = { ...seriesFields, ...referenceLabels };
+      const partialSummary = [
+        ...plan.seriesChanges.map(change => 'シリーズ共通の「' + seriesLabels[change.key] + '」'),
+        ...plan.setChanges.map(change => '「' + setLabels[change.key] + '」'),
+        ...(changedNumbers.length ? ['個別設計 ' + changedNumbers.map(group => group.number).join('、')] : [])
+      ].join('、');
       const namesDiffer = keeps.size > 0;
       const seriesChoices = plan.seriesChanges.length
         ? card(heading(plan.series.settings.name ? 'シリーズの決めごとの差分' : '作品の決めごととの差分'),
           plan.series.settings.name ? note('ここで反映した決めごとはシリーズ全体に適用されます。') : null,
-          choices(plan.seriesChanges, 'series', { ...seriesFields, ...referenceLabels }, keeps, referenceValues)) : null;
+          showChanges(plan.seriesChanges, 'series', seriesLabels, referenceValues)) : null;
       const setChoices = plan.setChanges.length
-        ? card(heading('作品セットの差分'), choices(plan.setChanges, 'set', { name: '作品セット名', textRecommendations: '文字入れのおすすめ', ...referenceLabels }, keeps, referenceValues)) : null;
+        ? card(heading('作品セットの差分'), showChanges(plan.setChanges, 'set', setLabels, referenceValues)) : null;
       const shared = new Set();
       const sharedChoices = plan.sharedCandidates.length ? card(heading('シリーズ共通の設定に追加する（任意）'),
         note('このJSONには作品セットの設定があります。下で選ぶと、同じ値を今後のシリーズ共通設定にも使えます。選ばなくてもこのセットは制作できます。'),
@@ -221,11 +238,12 @@ export function importView(work, commands, targetNumber) {
             if (targetNumber) commands.setDraft('image-fix:' + work.id + ':' + targetNumber, '');
             field.value = '';
           }
-          const summary = updating ? selectedNumbers.size + '件の個別設計を反映しました。'
+          const summary = plan.partial ? total + '項目を反映しました。' : updating ? selectedNumbers.size + '件の個別設計を反映しました。'
             : plan.groups.length + '件を完成扱いに更新しました。';
           const appliedRecommendations = plan.setChanges.some(change => change.key === 'textRecommendations')
             && !keeps.has('set:textRecommendations');
-          result.textContent = summary + (appliedRecommendations ? '文字入れのおすすめを反映しました。' : '') + keeps.size + '項目を保持しました。'
+          result.textContent = summary + (plan.partial ? '' : (appliedRecommendations ? '文字入れのおすすめを反映しました。' : '')
+            + keeps.size + '項目を保持しました。')
             + (saved ? '端末に保存しました。' : '画面上部で保存状態を確認してください。');
         } catch (error) { message(box, error); }
         finally { target.disabled = field.disabled = file.disabled = check.disabled = false; }
@@ -233,6 +251,7 @@ export function importView(work, commands, targetNumber) {
       const numberDiffs = plan.groups.map(group => {
         const details = el('details', {}, el('summary', {}, group.number + ' の差分（' + group.changes.length + '項目）'));
         if (!group.changes.length) details.append(note('入力欄の差分はありません。'));
+        else if (plan.partial) details.append(showChanges(group.changes, group.number, designLabels, { textMode: textModes }));
         else if (updating) {
           const toggle = el('input', { type: 'checkbox', onchange: event => {
             if (event.target.checked) selectedNumbers.add(group.number);
@@ -246,7 +265,7 @@ export function importView(work, commands, targetNumber) {
       });
       const diffs = [seriesChoices, setChoices, sharedChoices, ...numberDiffs].filter(Boolean);
       preview.append(heading('取込確認'), note([plan.series.settings.name, plan.work.name].filter(Boolean).join(' › ') + '・' + work.count + '個'),
-        note(updating ? '差分は初期状態ですべて反映します。外したい項目がある場合は差分一覧を開いてください。'
+        note(plan.partial ? partialSummary + 'を更新します。' : updating ? '差分は初期状態ですべて反映します。外したい項目がある場合は差分一覧を開いてください。'
           : plan.groups.length + '件が更新対象です。その他 ' + (work.count - plan.groups.length) + ' 件はそのまま保持されます。'),
         namesDiffer ? note('名前は初期状態で現在の名前を保持します。') : '',
         ...(updating ? [

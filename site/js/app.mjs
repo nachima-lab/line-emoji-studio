@@ -232,10 +232,10 @@ async function start() {
       }
       updateSave();
     },
-    previewImport(workId, text) {
+    previewImport(workId, text, allowPartial = false) {
       const work = tables.works.get(workId);
       const series = tables.series.get(work.seriesId);
-      return { ...previewDesign(text, series, work, { offerShared: Boolean(series.settings.name) }),
+      return { ...previewDesign(text, series, work, { offerShared: Boolean(series.settings.name), allowPartial }),
         siblingCount: [...tables.works.values()].filter(row => row.seriesId === work.seriesId && row.id !== work.id).length };
     },
     async applyImport(plan, keeps, shared, selectedNumbers) {
