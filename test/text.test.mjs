@@ -124,19 +124,18 @@ test('vertical punctuation and small kana align their ink to the cell top right 
     });
     assert.deepEqual(measured, target);
     let top = 0;
-    for (const { char, x, y, angle, scale } of glyphs) {
+    for (const { char, x, y, angle } of glyphs) {
       if (target.includes(char)) {
-        const stroke = part.outline.width * scale;
-        assert.ok(Math.abs(x + right * scale + stroke - 88) < 1e-9);
-        assert.ok(Math.abs(y - ascent * scale - stroke - (top + 12)) < 1e-9);
-        assert.ok(scale <= ('、。'.includes(char) ? .54 : .72));
+        const stroke = part.outline.width;
+        assert.ok(Math.abs(x + right + stroke - 93) < 1e-9);
+        assert.ok(Math.abs(y - ascent - stroke - (top + 7)) < 1e-9);
       } else {
-        assert.equal(scale, 1);
         assert.equal(x, 50);
         assert.equal(y, top + 50);
       }
       assert.equal(angle, 0);
-      top += '、。'.includes(char) ? 60 : 100;
+      top += '、。'.includes(char) ? Math.max(60, 64 + 2 * part.outline.width) : target.includes(char)
+        ? Math.max(68, 64 + 2 * part.outline.width) : 100;
     }
     layoutText({ ...part, direction: 'horizontal' }, () => 100, () => assert.fail('horizontal ink bounds must not be queried'));
   }
@@ -145,18 +144,24 @@ test('vertical punctuation and small kana align their ink to the cell top right 
 test('41px two-column lettering fits punctuation and small kana with an outline', () => {
   const part = { ...createTextPart(undefined, 'び、びびって\nないし！'), direction: 'vertical',
     size: 41, letterSpacing: -1, lineHeight: 1.1, align: 'left', outline: { enabled: true, width: 2 } };
-  const metrics = { actualBoundingBoxLeft: 26, actualBoundingBoxRight: 18,
-    actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 25 };
-  const { glyphs } = layoutText(part, () => 41, () => metrics);
+  const comma = { actualBoundingBoxLeft: 7, actualBoundingBoxRight: 6,
+    actualBoundingBoxAscent: -7, actualBoundingBoxDescent: 20 };
+  const small = { actualBoundingBoxLeft: 13, actualBoundingBoxRight: 14,
+    actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 16 };
+  const { glyphs } = layoutText(part, () => 41, char => char === '、' ? comma : small);
   const rightColumn = part.size * part.lineHeight;
-  for (const [char, top, advance, limit] of [['、', 40, 24.6, .27], ['っ', 143.6, 41, .65]]) {
-    const { x, y, scale } = glyphs.find(glyph => glyph.char === char);
+  for (const [char, top, advance, metrics] of [['、', 40, 24.6, comma], ['っ', 143.6, 33.74, small]]) {
+    const { x, y } = glyphs.find(glyph => glyph.char === char);
     const stroke = part.outline.width;
-    assert.ok(x - (metrics.actualBoundingBoxLeft + stroke) * scale >= rightColumn);
-    assert.ok(x + (metrics.actualBoundingBoxRight + stroke) * scale < rightColumn + 41);
-    assert.ok(y - (metrics.actualBoundingBoxAscent + stroke) * scale > top);
-    assert.ok(y + (metrics.actualBoundingBoxDescent + stroke) * scale < top + advance - 1);
-    assert.ok((26 + 18 + stroke * 2) * scale <= 41 * limit + 1e-9);
+    assert.ok(x - metrics.actualBoundingBoxLeft - stroke >= rightColumn);
+    assert.ok(x + metrics.actualBoundingBoxRight + stroke < rightColumn + 41);
+    assert.ok(y - metrics.actualBoundingBoxAscent - stroke > top);
+    assert.ok(y + metrics.actualBoundingBoxDescent + stroke < top + advance - 1);
   }
   assert.equal(glyphs.at(-1).x, 20.5);
+
+  const repeat = layoutText({ ...part, text: 'ひぃぃ！' }, () => 41, () => small).glyphs;
+  const kanaStep = repeat[2].y - repeat[1].y;
+  assert.ok(kanaStep < 40);
+  assert.ok(kanaStep > small.actualBoundingBoxAscent + small.actualBoundingBoxDescent + 4);
 });
