@@ -96,7 +96,7 @@ dd { margin: 0; }
   padding-block: .35rem;
   background: var(--page);
 }
-input, textarea, select { scroll-margin-block-start: 6rem; }
+input, textarea, select, .import-result { scroll-margin-block-start: 6rem; }
 input[type="checkbox"] { display: inline-block; width: 24px; min-height: 24px; accent-color: var(--accent); }
 label:has(input[type="checkbox"]) { display: flex; align-items: center; min-height: 44px; }
 summary { cursor: pointer; padding-block: .65rem; font-weight: 650; min-height: 44px; }

@@ -194,7 +194,7 @@ async function downloadBytes(page, name) {
   return { filename: download.suggestedFilename(), bytes: await readFile(await download.path()) };
 }
 async function importJSON(page, json) {
-  await page.getByRole('link', { name: /^(ChatGPTの答えを取り込む|個別設計を再取り込み)$/ }).click();
+  await page.getByRole('link', { name: '設計の追加・変更を取り込む', exact: true }).click();
   await page.getByLabel('設計JSONの貼り付け').fill(json);
   await page.getByRole('button', { name: '内容を確認', exact: true }).click();
 }
@@ -657,7 +657,7 @@ referenceTest('再取り込みで個数違いを止め、ファイルから選�
   await page.getByLabel('制作室のバックアップZIPを選ぶ').setInputFiles(
     new URL('./fixtures/phase-4-sticker-8.zip', import.meta.url).pathname);
   await page.getByRole('button', { name: '確認した作品を複製復元する' }).click();
-  const entry = page.getByRole('link', { name: '個別設計を再取り込み', exact: true });
+  const entry = page.getByRole('link', { name: '設計の追加・変更を取り込む', exact: true });
   await expect(entry).toHaveCount(1);
   const snapshot = () => page.evaluate(async () => {
     const { repository, openDatabase } = await import('./js/db.mjs');

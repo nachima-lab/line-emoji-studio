@@ -133,15 +133,17 @@ export function importView(work, commands, targetNumber) {
   const key = 'import:' + work.id + (targetNumber ? ':' + targetNumber : '');
   const field = el('textarea', { rows: '10', autocapitalize: 'off', spellcheck: 'false' });
   const box = errorBox();
+  box.classList.add('import-result');
+  box.tabIndex = -1;
   const result = el('p', { role: 'status' });
-  const preview = el('section', { 'aria-label': '取込確認' });
+  const preview = el('section', { 'aria-label': '取込確認', class: 'import-result', tabindex: '-1' });
   const pageTitle = title('設計JSONを取り込む');
   const hint = note('');
   const file = el('input', { type: 'file', accept: '.json,application/json' });
   const fileLabel = labeled('設計JSONファイルを選ぶ', file);
   function updatePage(current) {
     const updating = hasDesign(current);
-    pageTitle.textContent = updating && !targetNumber ? '個別設計を再取り込み' : '設計JSONを取り込む';
+    pageTitle.textContent = targetNumber ? '設計JSONを取り込む' : '設計の追加・変更を取り込む';
     hint.textContent = updating ? '文字入れのおすすめや、変更する設計項目だけを含むJSONも取り込めます。' : '初回は全番号が必要です。空欄は「該当なし」等で入力してください。';
     fileLabel.hidden = !updating || Boolean(targetNumber);
   }
@@ -174,6 +176,7 @@ export function importView(work, commands, targetNumber) {
     }
   });
   function showPreview() {
+    let scrollTarget = preview;
     preview.replaceChildren();
     message(box);
     result.textContent = '';
@@ -272,12 +275,18 @@ export function importView(work, commands, targetNumber) {
           el('div', { class: 'import-confirm-actions' }, confirm),
           el('details', {}, el('summary', {}, '差分一覧を開く'), ...diffs)
         ] : [...diffs, confirm]));
-      if (updating) confirm.focus();
-    } catch (error) { message(box, error); }
+      if (updating) confirm.focus({ preventScroll: true });
+    } catch (error) {
+      message(box, error);
+      scrollTarget = box;
+    } finally {
+      if (!scrollTarget.contains(document.activeElement)) scrollTarget.focus({ preventScroll: true });
+      scrollTarget.scrollIntoView({ block: 'start' });
+    }
   }
   return [pageTitle, card(
     targetNumber ? note(targetNumber + ' のみ更新します。シリーズの決めごとと他の番号は保持します。') : null,
-    note(work.name + '・' + work.count + '個。series、set、emojis を含むJSONを指定してください。'),
+    note(work.name + '・' + work.count + '個。' + (targetNumber || !hasDesign(work) ? 'series、set、emojis を含むJSONを指定してください。' : '')),
     hint, labeled('設計JSONの貼り付け', field), fileLabel,
     check, box, result), preview,
     actions(targetNumber ? link('画像調整に戻る', routes.image(work, targetNumber)) : link('作品セットに戻る', routes.work(work)))];

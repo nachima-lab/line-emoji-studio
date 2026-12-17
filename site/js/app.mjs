@@ -567,7 +567,7 @@ async function start() {
         if (validWork) content = [
           views.el('h1', {}, 'ChatGPTで相談する'),
           consultationBox('設計を相談する', consultationPrompt('design', series, work)),
-          views.el('a', { href: routes.import(work) }, 'ChatGPTの答えを取り込む'),
+          views.el('a', { href: routes.import(work), class: 'button' }, '設計の追加・変更を取り込む'),
           views.el('a', { href: routes.workReference(work) }, 'この作品の参照画像を用意する'),
           views.el('p', {}, '直接入力する（予備）は作品セットの「各番号の設計」から開けます。'),
           views.el('a', { href: routes.export(work) }, '現在の設計をファイルにまとめる'),

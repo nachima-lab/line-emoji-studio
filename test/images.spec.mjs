@@ -43,7 +43,7 @@ async function makeSet(page, completed = false, kind = 'スタンプ') {
   await expect(main(page).getByRole('heading', { name: '検証作品', exact: true })).toBeVisible();
   const workUrl = page.url();
   if (completed) {
-    await main(page).getByRole('link', { name: 'ChatGPTの答えを取り込む' }).click();
+    await main(page).getByRole('link', { name: '設計の追加・変更を取り込む' }).click();
     const data = await readFile(new URL('./fixtures/' + (kind === 'スタンプ' ? 'sticker-8' : 'emoji-24') + '.json', import.meta.url), 'utf8');
     await page.getByLabel('設計JSONの貼り付け').fill(data);
     await page.getByRole('button', { name: '内容を確認', exact: true }).click();
