@@ -119,11 +119,11 @@ test('vertical marks use fixed em placement, scale and consecutive-kana advances
     const { glyphs } = layoutText(part, measure);
     const comma = glyphs[1];
     const small = glyphs.find(glyph => glyph.small);
-    assert.ok(Math.abs(comma.x - size * 1.89) < 1e-9);
+    assert.ok(Math.abs(comma.x - size * 2.15) < 1e-9);
     assert.ok(Math.abs(comma.y - (size * 1.08 - 1)) < 1e-9);
     assert.equal(comma.scale, 1.2);
     assert.equal(comma.columnLeft, size * 1.1);
-    assert.ok(Math.abs(small.x - size * 1.67) < 1e-9);
+    assert.ok(Math.abs(small.x - size * 1.82) < 1e-9);
     assert.equal(small.scale, .8);
     assert.equal(glyphs.at(-1).x, size / 2);
     const repeat = layoutText({ ...part, text: 'ひぃぃ！' }, measure).glyphs;

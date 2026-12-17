@@ -40,7 +40,7 @@ export function layoutText(part, measure) {
       const top = glyph.offset + offset;
       const { mark, small } = glyph;
       const x = !vertical ? top + glyph.advance / 2
-        : left + size * (mark ? .72 + rightShift : small ? .50 + rightShift : .50);
+        : left + size * (mark ? .98 + rightShift : small ? .65 + rightShift : .50);
       const y = !vertical ? index * step + size / 2
         : mark ? top + size * .08 : small ? top + size * .28 : top + glyph.advance / 2;
       return { char: glyph.char, x, y, angle: vertical && sideways.test(glyph.char) ? Math.PI / 2 : 0,
@@ -74,7 +74,9 @@ export function drawTextParts(ctx, parts) {
       ctx.save();
       if (columnLeft !== undefined) {
         ctx.beginPath();
-        ctx.rect(columnLeft, y - part.size, part.size, 2 * part.size);
+        // Allow a little outline past the right edge, up to the next column.
+        const clipWidth = part.size * (columnLeft + part.size >= width ? 1.12 : Math.max(1, Math.min(1.12, part.lineHeight)));
+        ctx.rect(columnLeft, y - part.size, clipWidth, 2 * part.size);
         ctx.clip();
       }
       ctx.translate(x, y);
