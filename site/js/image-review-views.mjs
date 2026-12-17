@@ -9,7 +9,7 @@ import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
-import { canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
+import { canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
@@ -98,6 +98,11 @@ export function imageEditor(series, work, item, commands, runtime) {
   const current = () => commands.getWork(work.id).designs.find(row => row.number === item.number);
   function change(patch, { remember = true, saveAssessment = true, textStyle } = {}) {
     const before = settingsFor(current());
+    if (remember && ['x', 'y', 'scale', 'edgePlacement', 'compositionScale'].some(key =>
+      Object.hasOwn(patch, key) && patch[key] !== before[key])) {
+      patch = { ...patch, manualPosition: patch.x === 0 && patch.y === 0 && patch.scale === 1 ? false : true,
+        artworkPlacement: null };
+    }
     const after = { ...before, ...patch };
     if (Object.keys(patch).every(key => JSON.stringify(before[key] ?? null) === JSON.stringify(after[key] ?? null))) return false;
     try {
@@ -629,7 +634,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       return card(el('h2', {}, number + letteringMark(item) + (item.phrase ? '　' + item.phrase : '')),
         el('p', { class: quiet ? 'image-success' : 'muted' },
           item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
-        selecting && item.imageId ? labeled(number + ' を選ぶ', input) : null,
+        selecting && canSelectForOK(item) ? labeled(number + ' を選ぶ', input) : null,
         state?.url ? el('img', { class: 'image-checker review-output', alt: number + ' の提出画像', src: state.url,
           width: assessed.width, height: assessed.height }) : null,
         item.imageId && warnings ? el('details', !quiet && (broken || assessed?.blank || assessed?.edge || assessed?.boundary) ? { open: '' } : {},
@@ -660,40 +665,41 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   function drawSelection() {
     selectionPanel.replaceChildren();
     if (!selecting) return;
+    const pending = workNow().designs.filter(canSelectForOK).map(item => item.number);
+    for (const number of selected) if (!pending.includes(number)) selected.delete(number);
     const marked = [...selected];
     const enabled = marked.length > 0;
-    const canOK = canBatchApprove(marked.map(number => records.get(number)?.output?.result));
+    const approvable = marked.filter(number => pending.includes(number));
+    const canOK = canBatchApprove(approvable.map(number => records.get(number)?.output?.result));
     const inside = button('選んだ画像を少し内側に収める', async () => {
       try {
         commands.changeFrames(work.id, marked, item => ({ scale: Math.max(.2, rounded(settingsFor(item).scale * .9)),
-          x: Math.round(settingsFor(item).x * .8), y: Math.round(settingsFor(item).y * .8) }));
+          manualPosition: !canPlaceImage(item), x: Math.round(settingsFor(item).x * .8), y: Math.round(settingsFor(item).y * .8) }));
         result.textContent = marked.length + '件を内側に収め、未確認に戻しました。';
         await scan(marked, true);
       } catch (error) { message(box, error); }
     });
-    const ok = button('選んだ画像をOKにする', () => stateChange(marked, 'ok'));
+    const ok = button('選んだ画像をOKにする', () => stateChange(approvable, 'ok'));
     const fix = button('選んだ画像を要修正にする', () => stateChange(marked, 'fix'));
     const prompt = button('選んだ画像の作り直し指示を作る', () => makePrompt(marked));
     inside.disabled = !enabled || running;
     ok.disabled = running || !canOK;
     fix.disabled = prompt.disabled = !enabled;
     selectionPanel.append(card(heading('選ぶ'), note(marked.length + '件を選択中。番号のチェック欄でも選べます。'),
-      actions(button(selected.size === registered.length ? '全部解除' : '全部選択', () => {
-        const all = selected.size === registered.length;
+      actions(button(pending.length > 0 && pending.every(number => selected.has(number)) ? '全部解除' : '全部選択', () => {
+        const all = pending.length > 0 && pending.every(number => selected.has(number));
         selected.clear();
         if (!all) {
           onlyFix.checked = false;
-          for (const number of registered) selected.add(number);
+          for (const number of pending) selected.add(number);
         }
         draw();
       }), button('端に触れている画像だけ選ぶ', () => {
         selected.clear();
-        for (const [number, record] of records) if (record.output?.result?.edge || record.output?.result?.boundary) selected.add(number);
-        result.textContent = selected.size + '件を選びました。';
-        draw();
-      }), button('要修正の画像だけ選ぶ', () => {
-        selected.clear();
-        for (const item of workNow().designs) if (item.imageId && item.imageReview === 'fix') selected.add(item.number);
+        for (const number of pending) {
+          const assessed = records.get(number)?.output?.result;
+          if (assessed?.edge || assessed?.boundary) selected.add(number);
+        }
         result.textContent = selected.size + '件を選びました。';
         draw();
       })),
@@ -853,8 +859,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       scaleGrid.append(tile);
       scaleReport.textContent = (index + 1) + '/' + rows.length + '件を確認中';
       try {
-        const patch = destination && eligible ? placementPatch(previous.frame, destination, settingsFor(row))
-          : adjustment == null ? null : shrinking ? { compositionScale: adjustment } : { scale: adjustment };
+        const patch = destination && eligible ? (previous?.frame ? placementPatch(previous.frame, destination, settingsFor(row)) : null)
+          : adjustment == null ? null : shrinking ? { compositionScale: adjustment } : { scale: adjustment, manualPosition: !canPlaceImage(row) };
         const output = patch ? await runtime.run({ blob: commands.getImage(row.imageId)?.original, type, settings: { ...settingsFor(row), ...patch } })
           : previous;
         if (!active()) return;
@@ -863,7 +869,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
         batchUrls.push(url);
         tile.append(el('img', { src: url, alt: row.number + ' の一括' + batchVerb() + 'プレビュー',
           class: 'image-checker review-output', width: output.result.width, height: output.result.height }));
-        if (patch && destination && reviseFrame(row, patch) === row) {
+        if (!patch && destination && eligible && previous?.frame?.artwork) {
           tile.append(note('すでに指定の位置にあるため対象外です。'));
         } else if (patch && destination && output.result.blank) {
           tile.append(note('空白のため対象外です。'));
@@ -882,7 +888,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     batchTargets = targets;
     confirmation.disabled = !targets.size;
     scaleReport.textContent = destination
-      ? targets.size + '件を' + batchVerb() + 'できます。対象外 ' + (rows.length - targets.size) + '件。'
+      ? '対象' + targets.size + '件／調整済みのため対象外' + rows.filter(row => !eligibleForBatch(row)).length + '件'
       : targets.size + '件に' + batchVerb() + 'を適用できます。';
   }
   const enlargement = labeled('共通の拡大率（倍）', scaleInput);
@@ -899,7 +905,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     previewControl.hidden = Boolean(destination);
     batchTitle.textContent = '一括' + verb + 'のプレビュー';
     batchDialog.setAttribute('aria-label', batchTitle.textContent);
-    batchHelp.textContent = destination ? '登録画像全体が対象です。倍率は維持し、スタンプは余白ガイドに合わせます。変更した画像は未確認に戻ります。'
+    batchHelp.textContent = destination ? '登録画像全体が対象です。倍率は維持し、四隅は絵柄の端を10pxの余白に合わせます。変更した画像は未確認に戻ります。'
       : reduce ? '倍率と位置が初期値の未確認画像を、文字ごと中央に向けて縮小します。切り出しの境界の警告は別に確認してください。'
       : '倍率1.00・X/Yとも0の画像だけを拡大します。確定するまで画像は変わりません。';
     previewControl.textContent = verb + '後をプレビューする';

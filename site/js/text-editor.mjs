@@ -1,3 +1,4 @@
+import { textSides } from './recommendations.mjs';
 import { catalog, customFontId, effectiveFont } from './custom-fonts.mjs';
 import { el, heading, note, card, actions, button, labeled, select, errorBox, message } from './ui.mjs';
 import { fonts, fontCSS, fetchTextFonts, installTextFonts } from './text-fonts.mjs';
@@ -127,7 +128,7 @@ export function textEditor({ item, suggested, readParts, readPresets, readStyle,
         input.value = value;
       } else accept(input.value.toUpperCase());
     } });
-    const candidates = suggested?.[channel === 'text' ? 'textColors' : 'outlineColors'] ?? [];
+    const candidates = channel === 'text' ? suggested?.textColors ?? [] : [];
     const recommended = candidates.map(({ name, hex }) => {
       const swatch = button(name, () => accept(hex));
       swatch.title = hex;
@@ -335,6 +336,36 @@ export function textEditor({ item, suggested, readParts, readPresets, readStyle,
         if (missing.length) sample.textContent += '（代替表示：' + [...new Set(missing)].join('、') + '）';
       }
     }).catch(() => { if (sample.isConnected) sample.textContent += '（代替表示）'; });
+    const directionLabels = { horizontal: '横書き', vertical: '縦書き' };
+    if (suggested?.direction) directionLabels[suggested.direction] = 'この作品のおすすめ — ' + directionLabels[suggested.direction];
+    const sideChoice = suggested?.side && pick('この作品のおすすめ', 'recommendedSide',
+      { '': '文字の配置を選ぶ', [suggested.side]: textSides[suggested.side] }, '', side => {
+        if (!side) return;
+        const box = getBox(selected);
+        if (!box) {
+          message(error, new Error('文字を入力してプレビューが更新されてから配置してください。'));
+          draw();
+          return;
+        }
+        const right = dimensions.width - box.width;
+        const bottom = dimensions.height - box.height;
+        edit({
+          x: side === 'left' ? 10 : side === 'right' ? right - 10 : right / 2,
+          y: side === 'top' ? 10 : side === 'bottom' ? bottom - 10 : bottom / 2
+        }, false);
+      });
+    const outlineChoices = suggested?.outlineColors?.length ? el('div', {}, note('この作品のおすすめ'),
+      el('div', { class: 'text-swatches', role: 'group', 'aria-label': 'フチ色のおすすめ' },
+        suggested.outlineColors.map(({ name, hex }) => {
+          const swatch = button(name, () => {
+            if (hex) rememberColor(hex, 'outline');
+            if (!edit(row => ({ outline: { ...row.outline, enabled: Boolean(hex),
+              ...(hex ? { color: hex } : {}) } }))) draw();
+          });
+          swatch.style.setProperty('--swatch', hex ?? 'transparent');
+          if (hex) swatch.title = hex;
+          return swatch;
+        }))) : null;
     const outlineOn = el('input', { type: 'checkbox', onchange: () => edit({ outline: { ...part.outline, enabled: outlineOn.checked } }) });
     outlineOn.checked = part.outline.enabled;
     const moveLayer = delta => {
@@ -370,14 +401,14 @@ export function textEditor({ item, suggested, readParts, readPresets, readStyle,
       }), sample, fontControls,
       ...(font.weights.length > 1 ? [pick('太さ', 'textWeight', Object.fromEntries(font.weights.map(weight => [weight, String(weight)])), part.weight, weight => edit({ weight: Number(weight) }))] : []),
       el('div', { class: 'text-editor-pair' },
-        pick('書く方向', 'textDirection', { horizontal: '横書き', vertical: '縦書き' }, part.direction, direction => edit({ direction })),
+        pick('書く方向', 'textDirection', directionLabels, part.direction, direction => edit({ direction })),
         pick('文字の揃え', 'textAlign', part.direction === 'vertical' ? { left: '上', center: '中央', right: '下' }
           : { left: '左', center: '中央', right: '右' }, part.align, align => edit({ align }, false))));
     panels.get('色とフチ').replaceChildren(color('文字色', 'text', part.color, value => edit({ color: value })),
-      labeled('文字にフチを付ける', outlineOn),
+      outlineChoices || null, labeled('文字にフチを付ける', outlineOn),
       ...(part.outline.enabled ? [color('フチ色', 'outline', part.outline.color, value => edit(row => ({ outline: { ...row.outline, color: value } }))),
         slider('フチの太さ（px）', part.outline.width, 0, 10, .1, (width, row) => ({ outline: { ...row.outline, width } }), 'px')] : []));
-    panels.get('大きさと位置').replaceChildren(slider('文字サイズ（px）', part.size, 8, 160, 1, size => ({ size }), 'px'),
+    panels.get('大きさと位置').replaceChildren(...(sideChoice ? [sideChoice] : []), slider('文字サイズ（px）', part.size, 8, 160, 1, size => ({ size }), 'px'),
       slider('文字間隔（px）', part.letterSpacing, -10, 40, .5, letterSpacing => ({ letterSpacing }), 'px'),
       slider('行間（倍率）', part.lineHeight, .8, 2.5, .05, lineHeight => ({ lineHeight }), '倍'),
       slider('文字の回転（度）', part.rotation, -180, 180, 1, rotation => ({ rotation }), '°', false,

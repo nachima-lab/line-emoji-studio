@@ -1,3 +1,4 @@
+import { textSides } from './recommendations.mjs';
 import { seriesFields, designFields, uuid, textModes, letteringMark } from './model.mjs';
 import { designLabels, designDocument, differences, defaultImportSelection, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
 import { routes } from './router.mjs';
@@ -6,8 +7,9 @@ import { el, link, title, heading, note, card, actions, button, labeled, errorBo
 const format = value => typeof value === 'boolean' ? (value ? 'オン' : 'オフ') : value || '（未入力）';
 function changeItem(change, labels, values) {
   const display = value => change.key === 'textRecommendations' && value
-    ? [value.font, ...value.textColors.map(c => '文字色 ' + c.name + ' ' + c.hex),
-      ...value.outlineColors.map(c => '縁色 ' + c.name + ' ' + c.hex)].filter(Boolean).join('、')
+    ? [value.font, value.direction && (value.direction === 'vertical' ? '縦書き' : '横書き'),
+      value.side && '配置 ' + textSides[value.side], ...value.textColors.map(c => '文字色 ' + c.name + ' ' + c.hex),
+      ...value.outlineColors.map(c => '縁色 ' + c.name + (c.hex ? ' ' + c.hex : ''))].filter(Boolean).join('、')
     : format(values?.[change.key]?.[value] ?? value);
   return el('li', {}, el('strong', {}, labels[change.key] ?? change.key),
     el('div', { class: 'diff-value' }, '変更前 — ' + display(change.from)),

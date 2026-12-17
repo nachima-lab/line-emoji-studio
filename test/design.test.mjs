@@ -274,3 +274,21 @@ test('新規・既存の設計相談に同梱19書体と色の形式を掲載', 
     }
   }
 });
+
+test('作品の書字方向・配置と縁なし候補を再取込しても文字入れ済みの設定を保持', async () => {
+  const { series, work } = fixture();
+  const data = JSON.parse(await input());
+  const first = applyDesign(previewDesign(JSON.stringify(data), series, work), new Set());
+  const settings = { textParts: [{ direction: 'horizontal', x: 20, y: 30, color: '#112233' }] };
+  first.work.designs[0].imageProduction = { settings };
+  data.set.textRecommendations = { direction: 'vertical', side: 'right', outlineColors: [{ name: '縁なし', hex: null }] };
+  const plan = previewDesign(JSON.stringify(data), first.series, first.work);
+  const { keeps, selectedNumbers } = defaultImportSelection(plan, true);
+  assert.equal(selectedNumbers.size, 0);
+  assert.ok(!keeps.has('set:textRecommendations'));
+  const next = applyDesign(plan, keeps, new Set(), selectedNumbers);
+  assert.equal(next.series, first.series);
+  assert.equal(next.work.designs[0].imageProduction.settings, settings);
+  assert.deepEqual(designDocument(next.series, next.work).set.textRecommendations,
+    { textColors: [], ...data.set.textRecommendations });
+});

@@ -28,9 +28,9 @@ export function foreground(data, width, height, { transparent = true, threshold 
   return alphaBounds(data, width, height, 16, transparent ? 256 : threshold);
 }
 
-export function alphaBounds(data, width, height, minimum = 128, threshold = 256) {
+export function alphaBounds(data, width, height, minimum = 128, threshold = 256, region = { x: 0, y: 0, w: width, h: height }) {
   let left = width, right = -1, top = height, bottom = -1, count = 0;
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+  for (let y = region.y; y < region.y + region.h; y++) for (let x = region.x; x < region.x + region.w; x++) {
     const i = (y * width + x) * 4;
     if (data[i + 3] < minimum || Math.min(data[i], data[i + 1], data[i + 2]) >= threshold) continue;
     left = Math.min(left, x); right = Math.max(right, x);
@@ -70,9 +70,9 @@ export function placement(type, source, settings) {
   let x = (width - w) / 2 + settings.x * fit;
   let y = (height - h) / 2 + settings.y * fit;
   const strong = source.strong ?? visible;
-  const renderInset = settings.edgePlacement ? 0 : margin;
+  const renderInset = settings.edgePlacement || settings.artworkPlacement ? 0 : margin;
   const travel = placementLimits(width, height, scale, strong);
-  if (stamp) {
+  if (stamp && !settings.artworkPlacement) {
     const limits = settings.edgePlacement ? travel : placementLimits(width, height, scale, visible, margin);
     x = Math.min(limits.right, Math.max(limits.left, x));
     y = Math.min(limits.bottom, Math.max(limits.top, y));

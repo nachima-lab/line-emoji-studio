@@ -215,31 +215,42 @@ test('一括配置は調整済みを既定で除外し、プレビューでは�
   const item = { imageId: 'image', imageReview: 'ok' };
   assert.ok(canPlaceImage(item));
   assert.ok(!canPlaceImage({}, true));
-  for (const patch of [{ scale: .9 }, { x: 1 }, { y: -1 }, { compositionScale: .9 }, { edgePlacement: true }]) {
+  for (const patch of [{ scale: .9 }, { x: 1 }, { y: -1 }, { compositionScale: .9, manualPosition: true }, { edgePlacement: true }]) {
     const adjusted = reviseFrame(item, patch);
     assert.ok(!canPlaceImage(adjusted));
     assert.ok(canPlaceImage(adjusted, true));
   }
+  assert.ok(canPlaceImage(reviseFrame(item, { compositionScale: .9 })));
+  assert.ok(canPlaceImage(reviseFrame(item, { scale: 1.2, manualPosition: false })));
   for (const type of ['sticker', 'emoji']) {
     const source = { w: 100, h: 80 };
     const settings = { ...settingsFor(item), scale: .7, x: 3, y: -2 };
+    settings.compositionScale = .8;
     const frame = placement(type, source, settings);
+    frame.artwork = { x: 7, y: 13, w: frame.w - 20, h: frame.h - 30 };
     for (const [key, fx, fy] of [['bottomLeft',0,1], ['bottomRight',1,1], ['topLeft',0,0], ['topRight',1,0], ['center',.5,.5]]) {
       const patch = placementPatch(frame, key, settings);
       const next = placement(type, source, { ...settings, ...patch });
-      assert.ok(Math.abs(next.x - (frame.margin + fx * (frame.width - frame.w - 2 * frame.margin))) < 1e-6);
-      assert.ok(Math.abs(next.y - (frame.margin + fy * (frame.height - frame.h - 2 * frame.margin))) < 1e-6);
+      const scale = settings.compositionScale;
+      assert.ok(Math.abs((next.x + frame.artwork.x) * scale + frame.width * .1
+        - (10 + fx * (frame.width - frame.artwork.w * scale - 20))) < 1e-6);
+      assert.ok(Math.abs((next.y + frame.artwork.y) * scale + frame.height * .1
+        - (10 + fy * (frame.height - frame.artwork.h * scale - 20))) < 1e-6);
+      assert.equal(placementPatch({ ...next, artwork: frame.artwork }, key, { ...settings, ...patch }), null);
       assert.equal(next.scale, frame.scale);
       assert.equal(settings.x, 3);
       assert.equal(reviseFrame({ ...item, imageProduction: { settings } }, patch).imageReview, 'pending');
-      if (key === 'center') assert.equal(reviseFrame(item, patch), item);
       assert.equal(item.imageReview, 'ok');
     }
   }
 });
 
 test('一括OKは選択した全画像が判定済みで空白・エラーがない場合だけ可能', async () => {
-  const { canBatchApprove } = await import('../site/js/production.mjs');
+  const { canBatchApprove, canSelectForOK } = await import('../site/js/production.mjs');
+  assert.ok(canSelectForOK({ imageId: 'image' }));
+  assert.ok(canSelectForOK({ imageId: 'image', imageReview: 'pending' }));
+  assert.ok(!canSelectForOK({ imageId: 'image', imageReview: 'ok' }));
+  assert.ok(!canSelectForOK({ imageId: 'image', imageReview: 'fix' }));
   const valid = { blank: false };
   assert.ok(canBatchApprove([valid, valid]));
   assert.ok(!canBatchApprove([]));

@@ -175,20 +175,30 @@ export const destinations = { bottomLeft: '左下', bottomRight: '右下', topLe
 
 export function canPlaceImage(item, includeAdjusted = false) {
   const settings = settingsFor(item);
-  return Boolean(item.imageId) && (includeAdjusted || (initialPosition(item) && !settings.edgePlacement
-    && (settings.compositionScale ?? 1) === 1));
+  const adjusted = settings.manualPosition ?? (!initialPosition(item) || Boolean(settings.edgePlacement));
+  return Boolean(item.imageId) && (includeAdjusted || !adjusted);
 }
 
-// The scan provides the same measured bounds used by the single-image edge controls.
+export const canSelectForOK = item => Boolean(item.imageId) && (item.imageReview ?? 'pending') === 'pending';
+
 export function placementPatch(frame, destination, settings) {
-  const { travel, margin, width, height, w, h, fit } = frame;
+  const { artwork, width, height, w, h, fit } = frame;
+  if (!artwork) return null;
+  const scale = settings.compositionScale ?? 1;
   const center = destination === 'center';
-  const left = travel.left + margin, right = travel.right - margin;
-  const top = travel.top + margin, bottom = travel.bottom - margin;
-  const x = center ? (left + right) / 2 : destination.endsWith('Left') ? left : right;
-  const y = center ? (top + bottom) / 2 : destination.startsWith('top') ? top : bottom;
-  return { x: (x - (width - w) / 2) / fit, y: (y - (height - h) / 2) / fit,
-    ...(margin && settings.edgePlacement ? { edgePlacement: null } : {}) };
+  const x = center ? (width - artwork.w * scale) / 2
+    : destination.endsWith('Left') ? 10 : width - 10 - artwork.w * scale;
+  const y = center ? (height - artwork.h * scale) / 2
+    : destination.startsWith('top') ? 10 : height - 10 - artwork.h * scale;
+  const inset = (1 - scale) / 2;
+  if (Math.abs(x - (width * inset + (frame.x + artwork.x) * scale)) < 1e-7
+    && Math.abs(y - (height * inset + (frame.y + artwork.y) * scale)) < 1e-7) return null;
+  return {
+    x: ((x - width * inset) / scale - artwork.x - (width - w) / 2) / fit,
+    y: ((y - height * inset) / scale - artwork.y - (height - h) / 2) / fit,
+    artworkPlacement: true,
+    manualPosition: !canPlaceImage({ imageId: true, imageProduction: { settings } })
+  };
 }
 
 export function canBatchApprove(results) {

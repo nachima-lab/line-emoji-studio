@@ -187,10 +187,10 @@ imageTest('バラ画像の割当・差し替え・ボタン調整・判定再試
   await first.getByRole('button', { name: 'この画像のチェックをやり直す' }).click();
   await expect(main(page).getByText('1件の判定が完了しました。', { exact: true })).toBeVisible();
   await main(page).getByRole('button', { name: 'まとめて操作' }).click();
-  await first.getByLabel('001 を選ぶ').check();
-  await page.getByRole('button', { name: '選んだ画像を要修正にする' }).click();
+  await expect(first.getByLabel('001 を選ぶ')).toHaveCount(0);
+  await first.getByRole('button', { name: '要修正にする', exact: true }).click();
   await expect(first.getByText('確認状態 — 要修正')).toBeVisible();
-  await page.getByRole('button', { name: '選んだ画像の作り直し指示を作る' }).click();
+  await page.getByRole('button', { name: '要修正の画像の作り直し指示を作る' }).click();
   await expect(page.getByLabel('指示文の全文')).toHaveValue(/001（設計未完成）/);
   await page.goto(workUrl);
   const next = page.waitForEvent('download');

@@ -113,6 +113,11 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     const w = box.w * scale, h = box.h * scale;
     Object.assign(frame, { width, height, margin: 0, x: (width - w) / 2, y: (height - h) / 2, w, h });
   }
+  const artwork = alphaBounds(pixels.data, sw, sh, 1, 256, box);
+  if (artwork) frame.artwork = {
+    x: (artwork.x - box.x) * frame.w / box.w, y: (artwork.y - box.y) * frame.h / box.h,
+    w: artwork.w * frame.w / box.w, h: artwork.h * frame.h / box.h
+  };
   const compositionScale = accessory ? 1 : settings.compositionScale ?? 1;
   if (compositionScale !== 1) frame.compositionScale = compositionScale;
   let output = canvas(frame.width * outputScale, frame.height * outputScale);
@@ -130,6 +135,11 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   }
   draw.save();
   draw.scale(outputScale, outputScale);
+  const directPlacement = !accessory && settings.artworkPlacement && compositionScale !== 1;
+  if (directPlacement) {
+    draw.translate(frame.width * (1 - compositionScale) / 2, frame.height * (1 - compositionScale) / 2);
+    draw.scale(compositionScale, compositionScale);
+  }
   const activeText = settings.textParts?.some(part => part.text);
   const textBoxes = activeText ? drawLetteredImage(draw, settings.textParts, () => drawArtwork(draw)) : [];
   if (!activeText) drawArtwork(draw);
@@ -143,7 +153,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
     textBase = new Blob([context.getImageData(0, 0, base.width, base.height).data]);
     base.width = base.height = 1;
   }
-  if (compositionScale !== 1) {
+  if (compositionScale !== 1 && !directPlacement) {
     const composition = output;
     output = canvas(composition.width, composition.height);
     draw = output.getContext('2d', { willReadFrequently: true });
