@@ -110,3 +110,30 @@ test('version 1 backups retain optional lettering layers, separate histories and
   assert.deepEqual(restored.series[0].recentOutlineColors, ['#0000FF']);
   assert.equal(restored.works[0].designs[0].imageProduction.settings.textParts[0].layer, 'back');
 });
+
+test('vertical punctuation and small kana align their ink to the cell top right across font metrics', () => {
+  const text = '、。っゃゅょぁぃぅぇぉゕゖヵヶㇰびぱ！？';
+  const part = { ...createTextPart(undefined, text), direction: 'vertical', size: 100, letterSpacing: 0 };
+  const target = [...text.slice(0, -4)];
+  for (const [right, ascent] of [[7, -28], [28, 16], [-5, 9]]) {
+    const measured = [];
+    const { glyphs } = layoutText(part, () => 100, char => {
+      measured.push(char);
+      return { actualBoundingBoxRight: right, actualBoundingBoxAscent: ascent };
+    });
+    assert.deepEqual(measured, target);
+    let top = 0;
+    for (const { char, x, y, angle } of glyphs) {
+      if (target.includes(char)) {
+        assert.equal(x + right, 88);
+        assert.equal(y - ascent, top + 12);
+      } else {
+        assert.equal(x, 50);
+        assert.equal(y, top + 50);
+      }
+      assert.equal(angle, 0);
+      top += '、。'.includes(char) ? 60 : 100;
+    }
+    layoutText({ ...part, direction: 'horizontal' }, () => 100, () => assert.fail('horizontal ink bounds must not be queried'));
+  }
+});

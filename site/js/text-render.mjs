@@ -2,11 +2,12 @@ import { fontCSS } from './text-fonts.mjs';
 
 const sideways = /^[ー〜～（）「」『』…A-Za-z0-9]$/u;
 const punctuation = /^[、。]$/u;
-const corner = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ]$/u;
+const smallKana = /^[ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰ-ㇿ]$/u;
+const usesTopRight = char => punctuation.test(char) || smallKana.test(char);
 const half = /^[\x20-\x7e]$/u;
 const align = (choice, slack) => choice === 'center' ? slack / 2 : choice === 'right' ? slack : 0;
 
-export function layoutText(part, measure) {
+export function layoutText(part, measure, inkBounds = () => null) {
   const { size, direction, lineHeight, letterSpacing } = part;
   const vertical = direction === 'vertical';
   const step = size * lineHeight;
@@ -25,14 +26,26 @@ export function layoutText(part, measure) {
   const cross = (lines.length - 1) * step + size;
   const glyphs = lines.flatMap((line, index) => {
     const offset = align(part.align, longest - line.extent);
-    return line.glyphs.map(glyph => ({
-      char: glyph.char,
-      x: vertical ? (lines.length - index - 1) * step + size / 2 + (corner.test(glyph.char) ? size * .18 : punctuation.test(glyph.char) ? size * .08 : 0)
-        : glyph.offset + offset + glyph.advance / 2,
-      y: vertical ? glyph.offset + offset + glyph.advance / 2 - (corner.test(glyph.char) ? size * .22 : punctuation.test(glyph.char) ? size * .06 : 0)
-        : index * step + size / 2,
-      angle: vertical && sideways.test(glyph.char) ? Math.PI / 2 : 0
-    }));
+    return line.glyphs.map(glyph => {
+      const left = (lines.length - index - 1) * step;
+      const top = glyph.offset + offset;
+      let x = vertical ? left + size / 2 : top + glyph.advance / 2;
+      let y = vertical ? top + glyph.advance / 2 : index * step + size / 2;
+      if (vertical && usesTopRight(glyph.char)) {
+        // Canvas draws the horizontal glyph. Align its ink to the vertical cell,
+        // accounting for the font's own bearings and baseline.
+        const bounds = inkBounds(glyph.char);
+        if (bounds && Number.isFinite(bounds.actualBoundingBoxRight) && Number.isFinite(bounds.actualBoundingBoxAscent)) {
+          const inset = size * .12;
+          x = left + size - inset - bounds.actualBoundingBoxRight;
+          y = top + inset + bounds.actualBoundingBoxAscent;
+        } else {
+          x = left + size * .75;
+          y = top + size * .25;
+        }
+      }
+      return { char: glyph.char, x, y, angle: vertical && sideways.test(glyph.char) ? Math.PI / 2 : 0 };
+    });
   });
   return { width: vertical ? cross : longest, height: vertical ? longest : cross, glyphs };
 }
@@ -49,7 +62,7 @@ export function drawTextParts(ctx, parts) {
     ctx.fillStyle = part.color;
     ctx.strokeStyle = part.outline.color;
     ctx.lineWidth = part.outline.width * 2 || 1;
-    const { width, height, glyphs } = layoutText(part, char => ctx.measureText(char).width);
+    const { width, height, glyphs } = layoutText(part, char => ctx.measureText(char).width, char => ctx.measureText(char));
     boxes.push({ id: part.id, x: part.x, y: part.y, width, height, rotation: part.rotation });
     ctx.translate(part.x, part.y);
     if (part.rotation) {
