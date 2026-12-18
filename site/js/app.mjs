@@ -580,16 +580,9 @@ async function start() {
       case 'restore': content = views.restore(commands); break;
       case 'settings': content = views.settings(); break;
       case 'diagnostics': content = views.diagnostics(Object.fromEntries(Object.entries(tables).map(([key, table]) => [key, [...table.values()]])), commands); break;
-      case 'series': {
-        const activity = new Map();
-        for (const row of works) {
-          const date = row.updatedAt ?? row.createdAt;
-          if (date > (activity.get(row.seriesId) ?? '')) activity.set(row.seriesId, date);
-        }
-        content = views.seriesList(route.type, [...tables.series.values()].filter(row => row.type === route.type && row.settings.name).map(row =>
-          ({ ...row, activity: [row.updatedAt, activity.get(row.id)].filter(Boolean).sort().at(-1) })));
+      case 'series':
+        content = views.seriesList(route.type, [...tables.series.values()], works);
         break;
-      }
       case 'detail':
         if (series?.settings.name && series.type === route.type) content = views.seriesDetail(series, works.filter(row => row.seriesId === series.id), commands, route.confirmDelete, route.query === 'reference' || route.query === 'guide');
         break;

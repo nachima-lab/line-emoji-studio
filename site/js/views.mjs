@@ -35,7 +35,7 @@ export function home(rows = []) {
     el('section', { class: 'card hero' }, title('LINE絵文字・スタンプ制作室'),
       actions(link('新しく作る', routes.newWork, primary))),
     card(heading('制作を続ける'), actions(link('申請予定を見る', routes.schedule), link('作品セット一覧を開く', routes.all),
-      link('絵文字シリーズ', routes.series('emoji')), link('スタンプシリーズ', routes.series('sticker')),
+      link('絵文字の作品', routes.series('emoji')), link('スタンプの作品', routes.series('sticker')),
       link('バックアップZIPを読み込む', routes.restore))),
     rows.length ? workList(rows, '作品セットがありません。') : null
   ];
@@ -69,22 +69,50 @@ export function newWorkView(commands) {
     el('details', {}, el('summary', {}, '直接入力する（予備）'), manual)];
 }
 
-export function seriesList(type, rows) {
-  const search = el('input', { type: 'search', placeholder: 'シリーズ名を入力' });
+export function worksByKind(type, series, works, search = '') {
+  const query = normalize(search);
+  const matches = work => normalize(workTitle(work)).includes(query) || normalize(work.name).includes(query);
+  const bySeries = new Map();
+  for (const work of works.filter(work => work.type === type).sort(savedOrder)) {
+    if (!bySeries.has(work.seriesId)) bySeries.set(work.seriesId, []);
+    bySeries.get(work.seriesId).push(work);
+  }
+  const groups = [];
+  const standalone = [];
+  for (const row of series) {
+    if (row.type !== type) continue;
+    const sets = bySeries.get(row.id) ?? [];
+    if (!row.settings.name) {
+      standalone.push(...sets.filter(matches));
+      continue;
+    }
+    const nameMatches = normalize(row.settings.name).includes(query);
+    const visible = nameMatches ? sets : sets.filter(matches);
+    if (nameMatches || visible.length) {
+      groups.push({ series: row, works: visible, activity: [row.updatedAt, sets[0]?.updatedAt ?? sets[0]?.createdAt]
+        .filter(Boolean).sort().at(-1) });
+    }
+  }
+  return { groups: groups.sort((a, b) => savedOrder(a, b, 'activity')), standalone: standalone.sort(savedOrder) };
+}
+
+export function seriesList(type, series, works) {
+  const search = el('input', { type: 'search', placeholder: 'シリーズ名・作品名を入力' });
   const list = el('div');
-  const sorted = [...rows].sort((a, b) => savedOrder(a, b, 'activity'));
-  let expanded = false;
+  const workLinks = rows => el('ul', { class: 'stack' }, rows.map(work =>
+    el('li', {}, link(workTitle(work), routes.work(work)), note(statuses[work.status]))));
   function filter() {
-    const query = normalize(search.value);
-    const result = sorted.filter(row => normalize(row.settings.name).includes(query));
-    list.replaceChildren(result.length ? el('ul', { class: 'stack' }, visibleRows(result, expanded || Boolean(query)).map(row =>
-      el('li', { class: 'list-line' }, link(row.settings.name, routes.detail(row)), link('削除', routes.detail(row) + '?delete', 'button danger'))))
-      : note('該当するシリーズがありません。'));
-    if (!query && !expanded && result.length > 5) list.append(button('すべて表示する', () => { expanded = true; filter(); }));
+    const { groups, standalone } = worksByKind(type, series, works, search.value);
+    list.replaceChildren(...groups.map(({ series: row, works: sets }) => card(
+      el('div', { class: 'list-line' }, el('h2', {}, link(row.settings.name, routes.detail(row))),
+        link('削除', routes.detail(row) + '?delete', 'button danger')),
+      sets.length ? workLinks(sets) : note('作品セットがありません。'))),
+    ...(standalone.length ? [card(heading('単発作品'), workLinks(standalone))] : []),
+    ...(!groups.length && !standalone.length ? [note('該当する作品がありません。')] : []));
   }
   search.addEventListener('input', filter);
   filter();
-  return [title(kinds[type] + 'シリーズ'), card(labeled('シリーズ名で検索', search), list)];
+  return [title(kinds[type] + 'の作品'), card(labeled('シリーズ名・作品名で検索', search), list)];
 }
 
 const savedOrder = (left, right, key = 'updatedAt') => (right[key] ?? right.updatedAt ?? right.createdAt ?? '')
@@ -116,7 +144,7 @@ function workList(rows, emptyText, canDelete = false) {
   return card(labeled('作品セット名で検索', search), statusFilter, list);
 }
 export function allWorks(rows) {
-  return [title('作品セット一覧'), actions(link('絵文字シリーズへ', routes.series('emoji')), link('スタンプシリーズへ', routes.series('sticker'))),
+  return [title('作品セット一覧'), actions(link('絵文字の作品へ', routes.series('emoji')), link('スタンプの作品へ', routes.series('sticker'))),
     workList(rows, '作品セットがありません。')];
 }
 

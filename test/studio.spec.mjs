@@ -43,7 +43,7 @@ test('作成・項目編集・検索・制作工程・戻る進む・削除', as
   await addSeries(page, 'スタンプ', '長い名前'.repeat(30));
   const seriesUrl = page.url();
   await page.getByRole('navigation').getByRole('link', { name: 'スタンプ' }).click();
-  await page.getByLabel('シリーズ名で検索').fill('名前');
+  await page.getByLabel('シリーズ名・作品名で検索').fill('名前');
   await expect(main(page).getByRole('link', { name: '長い名前'.repeat(30) })).toBeVisible();
   await main(page).getByRole('link', { name: '長い名前'.repeat(30) }).click();
   await openPanel(page, '決めごとを開く');
@@ -80,7 +80,7 @@ test('作成・項目編集・検索・制作工程・戻る進む・削除', as
   await page.getByRole('link', { name: 'シリーズの削除を確認する' }).click();
   await page.getByRole('button', { name: 'シリーズと関連作品を削除する' }).click();
   await expect(page.locator('#notice')).toContainText('削除しました');
-  await page.getByLabel('シリーズ名で検索').fill('長い名前');
+  await page.getByLabel('シリーズ名・作品名で検索').fill('長い名前');
   await expect(main(page).getByText('該当するシリーズがありません。', { exact: false })).toBeVisible();
 });
 
@@ -417,7 +417,7 @@ test('Phase 0 ZIPと旧IndexedDBデータをPhase 1でそのまま開く', async
 
 referenceTest('作品とシリーズを最近の順に絞って表示し、作品セットだけを削除する', async ({ page }) => {
   await page.goto('./');
-  await expect(main(page).getByRole('link', { name: 'スタンプシリーズ', exact: true })).toBeVisible();
+  await expect(main(page).getByRole('link', { name: 'スタンプの作品', exact: true })).toBeVisible();
   await page.evaluate(async () => {
     const { createSeries, createWork, createImage } = await import('./js/model.mjs');
     const { openDatabase, repository } = await import('./js/db.mjs');
@@ -438,13 +438,12 @@ referenceTest('作品とシリーズを最近の順に絞って表示し、作�
   await page.getByRole('button', { name: 'すべて表示する' }).click();
   await expect(links).toHaveCount(6);
   await expect(main(page).locator('.kind-badge.sticker')).toHaveCount(6);
-  await main(page).getByRole('link', { name: 'スタンプシリーズ', exact: true }).click();
+  await main(page).getByRole('link', { name: 'スタンプの作品', exact: true }).click();
   links = main(page).getByRole('link', { name: /^連作[0-5]$/ });
-  await expect(links).toHaveText(['連作0','連作5','連作4','連作3','連作2']);
-  await page.getByLabel('シリーズ名で検索').fill('連作');
+  await expect(links).toHaveText(['連作0','連作5','連作4','連作3','連作2','連作1']);
+  await page.getByLabel('シリーズ名・作品名で検索').fill('連作');
   await expect(links).toHaveCount(6);
-  await page.getByLabel('シリーズ名で検索').clear();
-  await page.getByRole('button', { name: 'すべて表示する' }).click();
+  await page.getByLabel('シリーズ名・作品名で検索').clear();
   await expect(links).toHaveCount(6);
   await main(page).getByRole('link', { name: '連作0', exact: true }).click();
   await page.getByLabel('作品セット名で検索').fill('作品');
