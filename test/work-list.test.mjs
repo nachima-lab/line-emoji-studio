@@ -27,3 +27,15 @@ test('種類別一覧はシリーズをまとめ、単発も作品名で検索�
   assert.deepEqual(filter('', 'emoji').standalone, [other]);
   assert.deepEqual({ series, works }, before);
 });
+
+test('申請予定一覧は明示的に指定された作品だけを表示する', async () => {
+  const { plannedApplications } = await import('../site/js/views.mjs');
+  const { submissionKey } = await import('../site/js/submission.mjs');
+  const series = createSeries('sticker', { name: 'シリーズ' });
+  const work = createWork(series, { name: '作品', count: 8 });
+  const legacy = { ...work, status: 'scheduled', sales: { ...work.sales, plannedDate: '2026-12-20' } };
+  const planned = { ...work, applicationPlanned: true };
+  const cleared = { ...work, applicationPlanned: false };
+  assert.deepEqual(plannedApplications([legacy, planned, cleared, work]), [planned]);
+  assert.equal(submissionKey(planned), submissionKey(work));
+});

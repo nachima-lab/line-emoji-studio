@@ -33,6 +33,8 @@ export function validateManifest(data) {
       && font.file === fontPath(font)) && unique(series.customFonts.map(font => font.id)), 'バックアップの追加フォント情報が不正です。');
   }
   validateRecentTextStyle(work.lastTextStyle);
+  requireValue(!Object.hasOwn(work, 'applicationPlanned') || typeof work.applicationPlanned === 'boolean',
+    '申請予定の設定が不正です。');
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');
   requireValue(typeof work.name === 'string' && work.name.trim() && specs[work.type].counts.includes(work.count), '作品セット名または個数が不正です。');
   requireValue(enumValue(statuses, work.status) && enumValue(protagonists, work.protagonist)

@@ -428,10 +428,13 @@ async function start() {
       const work = tables.works.get(id);
       stage('works', { ...work, updatedAt: now(), publication: { ...publication(work), ...patch } });
     },
-    editSchedule(id, patch) {
+    editWorkStatus(id, status) {
       const work = tables.works.get(id);
-      const { status = work.status, plannedDate = work.sales.plannedDate } = patch;
-      stage('works', { ...work, status, sales: { ...work.sales, plannedDate }, updatedAt: now() });
+      stage('works', { ...work, status, updatedAt: now() });
+    },
+    toggleApplicationPlanned(id) {
+      const work = tables.works.get(id);
+      stage('works', { ...work, applicationPlanned: work.applicationPlanned !== true });
     },
     applyTagDrafts(id, drafts) {
       reviseDesigns(id, item => ({ ...item, tags: drafts.get(item.number) }));

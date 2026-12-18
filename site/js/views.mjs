@@ -96,11 +96,14 @@ export function worksByKind(type, series, works, search = '') {
   return { groups: groups.sort((a, b) => savedOrder(a, b, 'activity')), standalone: standalone.sort(savedOrder) };
 }
 
+const applicationBadge = work => work.applicationPlanned === true
+  ? el('span', { class: 'application-badge' }, '申請予定') : null;
+
 export function seriesList(type, series, works) {
   const search = el('input', { type: 'search', placeholder: 'シリーズ名・作品名を入力' });
-  const list = el('div');
+  const list = el('div', { class: 'kind-work-list' });
   const workLinks = rows => el('ul', { class: 'stack' }, rows.map(work =>
-    el('li', {}, link(workTitle(work), routes.work(work)), note(statuses[work.status]))));
+    el('li', { class: 'kind-work-row' }, link(workTitle(work), routes.work(work)), applicationBadge(work))));
   function filter() {
     const { groups, standalone } = worksByKind(type, series, works, search.value);
     list.replaceChildren(...groups.map(({ series: row, works: sets }) => card(
@@ -112,7 +115,7 @@ export function seriesList(type, series, works) {
   }
   search.addEventListener('input', filter);
   filter();
-  return [title(kinds[type] + 'の作品'), card(labeled('シリーズ名・作品名で検索', search), list)];
+  return [title(kinds[type] + 'の作品'), labeled('シリーズ名・作品名で検索', search), list];
 }
 
 const savedOrder = (left, right, key = 'updatedAt') => (right[key] ?? right.updatedAt ?? right.createdAt ?? '')
@@ -134,7 +137,7 @@ function workList(rows, emptyText, canDelete = false) {
       el('li', {}, el('div', { class: 'list-line' },
         el('span', { class: 'work-name' }, el('span', { class: 'kind-badge ' + row.type }, kinds[row.type]), link(workTitle(row), routes.work(row))),
         canDelete ? link('削除', routes.work(row) + '?delete', 'button danger') : null),
-      note(statuses[row.status] + '・' + backupState(row)))))
+      applicationBadge(row), note(backupState(row)))))
       : note(rows.length ? '該当する作品セットがありません。検索語やステータスを変えてください。' : emptyText));
     if (!filtering && !expanded && result.length > 5) list.append(button('すべて表示する', () => { expanded = true; filter(); }));
   }
@@ -238,11 +241,13 @@ function decisionDetails(contents) {
   return panel;
 }
 
+export const plannedApplications = rows => rows.filter(work => work.applicationPlanned === true).sort(savedOrder);
+
 export function scheduleView(rows) {
-  const ordered = rows.filter(work => work.sales?.plannedDate).sort((a,b) => a.sales.plannedDate.localeCompare(b.sales.plannedDate));
+  const ordered = plannedApplications(rows);
   return [title('申請予定'), ordered.length ? el('ul', { class: 'stack' }, ordered.map(work =>
-    el('li', {}, link(workTitle(work), routes.work(work)), note(work.sales.plannedDate + '・' + statuses[work.status]))))
-    : note('申請予定はまだありません。作品セットで予定日を選べます。')];
+    el('li', {}, link(workTitle(work), routes.work(work)))))
+    : note('申請予定の作品はありません。作品画面の「申請予定にする」から追加できます。')];
 }
 
 function backupState(work) {
@@ -285,10 +290,17 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
   const stateLabel = el('span', {}, statuses[work.status]);
   const progress = el('div', { class: 'work-progress' }, stateLabel,
     button('次にやること · ' + nextLabel, () => { location.hash = nextRoute; }, 'primary'));
-  const date = el('input', { type: 'date', onchange: event => commands.editSchedule(work.id, { plannedDate: event.target.value }) });
-  date.value = work.sales?.plannedDate ?? '';
+  const toggleApplication = button('', () => {
+    commands.toggleApplicationPlanned(work.id);
+    refreshApplicationButton();
+  });
+  function refreshApplicationButton() {
+    const planned = commands.getWork(work.id).applicationPlanned === true;
+    toggleApplication.textContent = planned ? '申請予定を解除する' : '申請予定にする';
+  }
+  refreshApplicationButton();
   state.addEventListener('change', event => {
-    commands.editSchedule(work.id, { status: event.target.value });
+    commands.editWorkStatus(work.id, event.target.value);
     stateLabel.textContent = statuses[event.target.value];
   });
   const flow = card(heading('制作の流れ'), el('ol', { class: 'steps' },
@@ -305,7 +317,7 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
   const promotion = series.settings.name ? null : el('details', { class: 'promote-work' }, el('summary', {}, 'この作品をシリーズ化する'),
     submitForm('シリーズ化する', [labeled('シリーズ名', el('input', { name: 'name', 'aria-required': 'true' }))],
       ({ name }) => commands.promoteWork(work, name)));
-  return [progress, title(workTitle(work)), guideOpen ? note('参照画像を登録する欄を開きました。') : null, card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
+  return [progress, title(workTitle(work)), actions(toggleApplication), guideOpen ? note('参照画像を登録する欄を開きました。') : null, card(el('dl', {}, info.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     el('p', {}, '個別設計 ' + completed + '/' + work.designs.length),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
     actions(link('ChatGPTで相談する', routes.consult(work), next ? primary : 'button'),
@@ -317,7 +329,7 @@ export function workDetail(work, series, commands, guideOpen, confirmDelete) {
     actions(link('設計JSONを書き出す', routes.export(work)), restyleCopy, restyleStatus), restyleFallback,
     el('details', {}, el('summary', {}, '各番号の設計を開く'), designList(work)),
     referenceSettings('works', work, commands, series, undefined, guideOpen),
-    el('details', {}, el('summary', {}, '作品の状態と申請予定日を変更する'), state, labeled('申請予定日', date), link('申請予定を見る', routes.schedule)),
+    el('details', {}, el('summary', {}, '作品の状態を変更する'), state, link('申請予定を見る', routes.schedule)),
     el('details', {}, el('summary', {}, '控えの保存'), backupLabel,
       note('サイトデータの削除や端末故障に備えて、制作室用ZIPを定期的にファイルへ保存してください。LINEへの提出には使いません。'),
       button('バックアップZIPを書き出す', async event => {

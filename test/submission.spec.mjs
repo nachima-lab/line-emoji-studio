@@ -235,11 +235,11 @@ test('Phase 4の控えから相談・4言語取込・申請予定・提出用ZIP
   await page.getByRole('link', { name: 'この作品の参照画像を用意する' }).click();
   await openPanel(page, 'コピーする相談文を確認する');
   await expect(page.getByLabel('参照画像の相談文の全文')).toHaveValue(/画風（質感・雰囲気・色感）/);
-  await openPanel(page, '作品の状態と申請予定日を変更する');
+  await openPanel(page, '作品の状態を変更する');
   await page.getByLabel('作品の状態').selectOption('reviewing');
-  await page.getByLabel('申請予定日').fill('2026-12-20');
+  await page.getByRole('button', { name: '申請予定にする', exact: true }).click();
+  await expect(page.getByRole('button', { name: '申請予定を解除する' })).toBeVisible();
   await page.getByRole('link', {name:'申請予定を見る'}).click();
-  await expect(page.getByText('2026-12-20・審査中')).toBeVisible();
   await page.getByRole('link', {name:'検証スタンプ', exact:true}).click();
   const id = page.url().split('/').at(-1);
   await page.getByRole('link', {name:'公開情報・販売情報を編集'}).click();

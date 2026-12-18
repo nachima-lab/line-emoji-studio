@@ -320,3 +320,20 @@ button.title-notice {
   text-underline-offset: .2em;
 }
 .promote-work { margin: 0; }
+
+.kind-work-list > .card { margin-block: .4rem; padding: .15rem .65rem; }
+.kind-work-list h2 { min-width: 0; margin: 0; font-size: 1rem; }
+.kind-work-list h2 > a,
+.kind-work-row > a {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.kind-work-list .list-line { gap: .8rem; min-height: 44px; }
+.kind-work-list .list-line > .danger { min-height: 44px; padding: .15rem .55rem; font-size: .8rem; }
+.kind-work-list .kind-work-row { display: flex; align-items: center; gap: .5rem; min-height: 44px; padding: .25rem 0; }
+.kind-work-list .kind-work-row > a { display: -webkit-box; min-height: 0; padding-block: .15rem; flex: 1; }
+.application-badge { flex: none; font-size: .75rem; border: 1px solid var(--line); border-radius: .4rem; padding: .1rem .35rem; white-space: nowrap; }
