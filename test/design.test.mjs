@@ -330,3 +330,18 @@ test('部分取込では未知・保護項目、番号の不一致、誤った�
   full.set.count = 16;
   assert.throws(() => preview(full), /個数が一致しません/);
 });
+
+test('作品の背景色は全体・部分JSONで設定でき、省略時は保持される', async () => {
+  const { series, work } = fixture();
+  const document = JSON.parse(await input());
+  document.set.backgroundColor = { name: '緑', hex: '#00ff00' };
+  const full = applyDesign(previewDesign(JSON.stringify(document), series, work), new Set());
+  assert.deepEqual(full.work.backgroundColor, { name: '緑', hex: '#00FF00' });
+  const change = data => applyDesign(previewDesign(JSON.stringify(data), full.series, full.work, { allowPartial: true }), new Set());
+  const partial = change({ set: { backgroundColor: { name: '青', hex: '#0000FF' } } });
+  assert.equal(partial.work.backgroundColor.hex, '#0000FF');
+  assert.deepEqual(partial.work.designs, full.work.designs);
+  assert.deepEqual(designDocument(partial.series, partial.work).set.backgroundColor, partial.work.backgroundColor);
+  assert.equal(change({ emojis: [{ number: '001', phrase: '更新' }] }).work.backgroundColor, full.work.backgroundColor);
+  assert.throws(() => change({ set: { backgroundColor: { name: '青', hex: 'blue' } } }), /#RRGGBB/);
+});

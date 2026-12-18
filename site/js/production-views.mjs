@@ -1,7 +1,7 @@
 import { letteringMark } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
-import { batchCounts, batchFor, pastBatches, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { renderSettings, batchCounts, batchFor, pastBatches, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
@@ -186,7 +186,8 @@ export function sheetView(work, commands, runtime, index = null) {
       result.textContent = 'シートを読み込んでいます…';
       const source = await sourceFile(selectedFile);
       if (token !== generation || !preview.isConnected) return;
-      const defaults = importFrame(commands.getWork(work.id));
+      const latestWork = commands.getWork(work.id);
+      const defaults = renderSettings(latestWork, importFrame(latestWork));
       const split = await runtime.run({ blob: source.blob, type: work.type, settings: defaults, layout: batch },
         progress => { if (token === generation) result.textContent = progress; });
       if (token !== generation || !preview.isConnected) return;
@@ -283,7 +284,8 @@ export function looseView(work, commands, runtime, fromLettering = false) {
     const sources = [];
     const entries = [];
     const keepLayout = keep.checked;
-    const defaults = importFrame(commands.getWork(work.id));
+    const latestWork = commands.getWork(work.id);
+      const defaults = renderSettings(latestWork, importFrame(latestWork));
     for (const [i, file] of files.entries()) {
       try {
         result.textContent = i + 1 + '/' + files.length + '枚目を確認中 — ' + file.name;

@@ -1,5 +1,5 @@
 import { consultationRules, contextText } from './consultation.mjs';
-import { defaultFrame, settingsFor } from './production.mjs';
+import { defaultFrame, renderSettings, settingsFor } from './production.mjs';
 import { requireValue } from './model.mjs';
 
 export const languages = { ja: '日本語', en: '英語', zhHant: '繁体字', th: 'タイ語' };
@@ -108,7 +108,7 @@ export function tagSuggestions(item, categories) {
 
 export function submissionKey(work) {
   return JSON.stringify(['margin-advisory', work.name, work.type, work.count, work.submission ?? {}, publication(work),
-    work.designs.map(item => [item.number, item.imageId, item.imageReview, settingsFor(item)])]);
+    work.designs.map(item => [item.number, item.imageId, item.imageReview, renderSettings(work, settingsFor(item))])]);
 }
 
 export function listingFilename(work, suffix) {
@@ -140,7 +140,7 @@ export function accessoryRequest(work, key, getImage) {
   const item = work.designs.find(row => row.number === choice.number);
   const image = getImage(choice.imageId ?? item?.imageId);
   if (!image?.original) return null;
-  return { blob: image.original, type: work.type, settings: item ? settingsFor(item) : defaultFrame,
+  return { blob: image.original, type: work.type, settings: renderSettings(work, item ? settingsFor(item) : defaultFrame),
     ...(item ? { fromOutput: true } : {}), accessory: key === 'main' ? [240, 240] : [96, 74] };
 }
 
@@ -219,7 +219,7 @@ export async function submissionCheck(work, getImage, run, JSZip, progress, acti
   const requests = work.designs.map(item => ({
     item, name: pngFilename(work, item.number),
     request: item.imageId && getImage(item.imageId)?.original ? {
-      blob: getImage(item.imageId).original, type: work.type, settings: settingsFor(item)
+      blob: getImage(item.imageId).original, type: work.type, settings: renderSettings(work, settingsFor(item))
     } : null
   }));
   for (const key of work.type === 'sticker' ? ['tab', 'main'] : ['tab']) {

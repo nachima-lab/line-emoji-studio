@@ -10,7 +10,7 @@ import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
 import { appendDesignChange, previewDesign, applyDesign, newSeriesDesign } from './design.mjs';
 import { itemEditor, importView, exportView } from './design-views.mjs';
-import { batchFor, replaceBatch, registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
+import { renderSettings, rememberBatch, batchFor, replaceBatch, registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
 import { imageProcessor } from './image-client.mjs';
 import { productionView, sheetView, looseView } from './production-views.mjs';
 import { imageEditor, reviewView } from './image-review-views.mjs';
@@ -402,7 +402,7 @@ async function start() {
       const original = new Blob([await file.arrayBuffer()], { type: file.type });
       const work = tables.works.get(id);
       await runtime.run({ blob: original, type: work.type, accessory: key === 'main' ? [240, 240] : [96, 74],
-        settings: { scale: 1, x: 0, y: 0, transparent: true, threshold: 242 } });
+        settings: renderSettings(work, { scale: 1, x: 0, y: 0, transparent: true, threshold: 242 }) });
       await exclusive(async () => {
         const work = tables.works.get(id);
         const image = createImage(work.seriesId, { workId: id, original, metadata: { name: file.name } });
@@ -458,6 +458,11 @@ async function start() {
       const work = tables.works.get(id);
       if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
       stage('works', { ...work, imageBatch, updatedAt: now() });
+    },
+    rememberRemakeBatch(id, batch) {
+      const work = tables.works.get(id);
+      const revised = rememberBatch(work, batch);
+      if (revised !== work) stage('works', revised);
     },
     regroupBatch(id, batch) {
       const work = tables.works.get(id);

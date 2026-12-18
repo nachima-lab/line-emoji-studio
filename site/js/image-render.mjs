@@ -54,7 +54,7 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
     const context = sample.getContext('2d', { willReadFrequently: true });
     context.drawImage(image, 0, 0, sample.width, sample.height);
     const crops = sheetCrops(context.getImageData(0, 0, sample.width, sample.height).data,
-      sample.width, sample.height, cols, rows, image.width, image.height, settings.threshold);
+      sample.width, sample.height, cols, rows, image.width, image.height, settings.threshold, settings.backgroundColor);
     sample.width = sample.height = 1;
     const cells = [];
     for (let i = 0; i < cols * rows; i++) {
@@ -87,14 +87,14 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const context = source.getContext('2d', { willReadFrequently: true });
   context.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, sw, sh);
   const pixels = context.getImageData(0, 0, sw, sh);
-  const suggestedThreshold = suggestedWhiteThreshold(pixels.data, sw, sh);
+  const suggestedThreshold = settings.backgroundColor ? null : suggestedWhiteThreshold(pixels.data, sw, sh);
   const originalScan = scanOutput(pixels.data, sw, sh);
   let bounds = foreground(pixels.data, sw, sh, settings);
   if (settings.strokes?.length) {
     const mask = canvas(sw, sh);
     applyStrokes(pixels.data, mask.getContext('2d', { willReadFrequently: true }), settings.strokes, crop, sw, sh);
     mask.width = mask.height = 1;
-    bounds = foreground(pixels.data, sw, sh, { transparent: false, threshold: settings.transparent ? 256 : settings.threshold });
+    bounds = foreground(pixels.data, sw, sh, { transparent: false, threshold: settings.transparent || settings.backgroundColor ? 256 : settings.threshold });
   }
   context.putImageData(pixels, 0, 0);
   const box = settings.transparent && bounds && !returned ? bounds : { x: 0, y: 0, w: sw, h: sh };

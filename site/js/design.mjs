@@ -63,6 +63,14 @@ function readFields(value, keys, label) {
   return Object.fromEntries(keys.map(key => [key, value[key]]));
 }
 
+function readBackgroundColor(value) {
+  requireValue(record(value) && typeof value.name === 'string' && value.name.trim()
+    && typeof value.hex === 'string' && /^#[0-9a-f]{6}$/i.test(value.hex),
+    '背景色は色名 name とカラーコード hex（#RRGGBB）で指定してください。');
+  requireValue(value.hex.toUpperCase() !== '#FFFFFF', '白抜きは背景色の指定を省略してください。絵に使わない白以外の背景色を指定できます。');
+  return { name: value.name.trim(), hex: value.hex.toUpperCase() };
+}
+
 export function parseDesign(text, work) {
   const data = parse(text);
   requireValue(record(data), 'トップレベルに series、set、emojis を持つJSONを貼り付けてください。');
@@ -77,6 +85,7 @@ export function parseDesign(text, work) {
   const set = { ...readFields(data.set, ['name'], 'set'), ...readReferenceFields(data.set, workReferenceKeys, 'set') };
   const suggested = recommendations(data.set.textRecommendations);
   if (suggested) set.textRecommendations = suggested;
+  if (Object.hasOwn(data.set, 'backgroundColor')) set.backgroundColor = readBackgroundColor(data.set.backgroundColor);
   requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
   const existing = new Set(work.designs.map(item => item.number));
   const seen = new Set();
@@ -151,7 +160,8 @@ function parsePartialDesign(data, work) {
       readReferenceFields(values, seriesReferenceKeys, 'series'));
   }
   if (Object.hasOwn(data, 'set')) {
-    const values = partialObject(data.set, ['name', 'count', ...workReferenceKeys, 'textRecommendations'], '作品セット');
+    const values = partialObject(data.set, ['name', 'count', ...workReferenceKeys, 'textRecommendations', 'backgroundColor'], '作品セット');
+    if (Object.hasOwn(values, 'backgroundColor')) set.backgroundColor = readBackgroundColor(values.backgroundColor);
     if (Object.hasOwn(values, 'count')) {
       requireValue(Number.isInteger(values.count), 'set.count は整数で入力してください。');
       requireValue(values.count === work.count, '個数が一致しません。現在の作品は ' + work.count + ' 個、JSONは ' + values.count + ' 個です。');
@@ -203,6 +213,7 @@ export function designDocument(series, work, selected = null) {
   return {
     series: { ...fields(series.settings, series.settings.name ? seriesKeys : unnamedSeriesKeys), ...referenceFields(series, seriesReferenceKeys) },
     set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys),
+      ...(work.backgroundColor ? { backgroundColor: work.backgroundColor } : {}),
       ...(work.textRecommendations ? { textRecommendations: work.textRecommendations } : {}) },
     emojis: work.designs.filter(item => !selected || selected.has(item.number))
       .map(item => ({ number: item.number, ...fields(item, designFields), ...referenceFields(item, ['textMode']) }))
@@ -248,6 +259,8 @@ export function previewDesign(text, series, work, { offerShared = false, allowPa
       ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
     ],
     setChanges: differences({ ...referenceDefaults, ...work }, { ...referenceFields(incoming.set, ['name', ...workReferenceKeys]),
+      ...(incoming.set.backgroundColor && JSON.stringify(incoming.set.backgroundColor) !== JSON.stringify(work.backgroundColor)
+        ? { backgroundColor: incoming.set.backgroundColor } : {}),
       ...(incoming.set.textRecommendations && JSON.stringify(incoming.set.textRecommendations) !== JSON.stringify(work.textRecommendations)
         ? { textRecommendations: incoming.set.textRecommendations } : {}) }),
     groups: incoming.emojis.map(({ number, ...values }) => {

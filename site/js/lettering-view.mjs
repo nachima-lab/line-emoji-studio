@@ -1,6 +1,6 @@
 import { processImage } from './image-render.mjs';
 import { specs } from './model.mjs';
-import { settingsFor } from './production.mjs';
+import { renderSettings, settingsFor } from './production.mjs';
 import { routes } from './router.mjs';
 import { listingFilename } from './submission.mjs';
 import { el, title, note, link, select, button, labeled, actions, errorBox, message } from './ui.mjs';
@@ -39,7 +39,7 @@ export function letteringView(work, commands, runtime, number) {
   function run(item, outputScale) {
     const source = commands.getImage(item.imageId);
     if (!source?.original) throw new Error(item.number + ' の原画を読み込めません。');
-    return runtime.run({ blob: source.original, type: work.type, settings: settingsFor(item), outputScale });
+    return runtime.run({ blob: source.original, type: work.type, settings: renderSettings(work, settingsFor(item)), outputScale });
   }
   for (const item of items) {
     if (!item.imageId) {
@@ -78,7 +78,7 @@ export function letteringView(work, commands, runtime, number) {
       const source = commands.getImage(item.imageId);
       if (!source?.original) throw new Error('登録した原画を開けません。');
       // Native image decoding avoids waiting on a background worker on iPhone.
-      const { png } = await processImage({ blob: source.original, type: work.type, settings: settingsFor(item), nativeDecode: true, customFonts: commands.getFonts(work.seriesId) });
+      const { png } = await processImage({ blob: source.original, type: work.type, settings: renderSettings(work, settingsFor(item)), nativeDecode: true, customFonts: commands.getFonts(work.seriesId) });
       if (!grid.isConnected) return;
       thumb.src = runtime.url(png);
       thumb.hidden = crop.hidden = false;

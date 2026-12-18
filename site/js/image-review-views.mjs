@@ -9,7 +9,7 @@ import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
-import { canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
+import { remakeBatch, renderSettings, canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
@@ -201,7 +201,7 @@ export function imageEditor(series, work, item, commands, runtime) {
       const settings = settingsFor(current());
       const textFonts = settings.textParts?.some(part => part.text)
         ? fetchTextFonts(settings.textParts, commands.getFonts(series.id)).then(installTextFonts) : Promise.resolve();
-      const rendered = await runtime.run({ blob: source.original, type: work.type, settings, interactive: true },
+      const rendered = await runtime.run({ blob: source.original, type: work.type, settings: renderSettings(work, settings), interactive: true },
         text => { if (token === sequence) progress.textContent = text; });
       const [, base] = await Promise.all([textFonts, rendered.textBase?.arrayBuffer()]);
       if (token !== sequence || !surface.isConnected) return;
@@ -342,7 +342,7 @@ export function imageEditor(series, work, item, commands, runtime) {
     const value = event.target.valueAsNumber;
     if (!Number.isInteger(value) || value < 128 || value > 255) {
       event.target.value = settingsFor(current()).threshold;
-      message(box, new Error('白を消すしきい値は128〜255の整数を指定してください。'));
+      message(box, new Error('透過のしきい値は128〜255の整数で指定してください。'));
     } else change({ threshold: value });
   } });
   threshold.value = settingsFor(item).threshold;
@@ -492,8 +492,11 @@ export function imageEditor(series, work, item, commands, runtime) {
     card(cropControls), el('details', {}, el('summary', {}, '詳しい数値を見る'), numbers),
     actions(recrop ? button('元のシートから切り出し直す', recrop.open) : null,
       eraser ? button('不要な映り込みを消す', eraser.open) : null),
-    el('details', {}, el('summary', {}, '白背景の透過設定'), note('縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
-      labeled('白背景を透過する', transparent), labeled('白を消すしきい値（128〜255）', threshold),
+    el('details', {}, el('summary', {}, work.backgroundColor ? '指定背景色の透過設定' : '白背景の透過設定'), note(work.backgroundColor
+      ? work.backgroundColor.name + 'に近い色を消します。しきい値を下げると対象の色の範囲が広がります。'
+      : '縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
+      labeled(work.backgroundColor ? '指定背景色を透過する' : '白背景を透過する', transparent),
+      labeled(work.backgroundColor ? '透過のしきい値（128〜255）' : '白を消すしきい値（128〜255）', threshold),
       note('この作品で最後に設定した値は、次に取り込む画像の初期値になります。推定値はボタンを押したときだけ使います。'), suggestion,
       button('透過を初期値でやり直す', () => {
         transparent.checked = true;
@@ -716,14 +719,11 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     const withResults = { ...observed, designs: observed.designs.map(item =>
       ({ ...item, imageProduction: { ...item.imageProduction,
         result: records.get(item.number)?.output?.result ?? item.imageProduction?.result } })) };
-    const batches = [];
-    for (let i = 0; i < numbers.length; i += 8) {
-      const part = numbers.slice(i, i + 8);
-      const cols = Math.min(4, part.length);
-      batches.push(promptBox(imagePrompt(series, withResults, part, { cols, rows: Math.ceil(part.length / cols) }, true),
-        '作り直し指示 — ' + part.join('、')));
-    }
-    remake.replaceChildren(...batches);
+    const batch = remakeBatch(numbers);
+    try { commands.rememberRemakeBatch(work.id, batch); }
+    catch (error) { message(box, error); return; }
+    remake.replaceChildren(promptBox(imagePrompt(series, withResults, batch.numbers, batch, true),
+      '作り直し指示 — ' + batch.numbers.join('、')));
     result.textContent = numbers.length + '件の作り直し指示を表示しました。';
   }
 
@@ -744,7 +744,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
         const blob = simulation ? new Blob(['invalid'], { type: 'image/png' }) : image?.original;
         simulation = false;
         if (!blob) throw new Error('画像の参照先に原画が見つかりません。');
-        const output = await runtime.run({ blob, type: work.type, settings: settingsFor(item) },
+        const output = await runtime.run({ blob, type: work.type, settings: renderSettings(workNow(), settingsFor(item)) },
           text => { progress.textContent = index + 1 + '/' + numbers.length + '件 ' + number + ' — ' + text; });
         if (!images.isConnected) return;
         records.set(number, { output, url: runtime.url(output.png) });
@@ -861,7 +861,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       try {
         const patch = destination && eligible ? (previous?.frame ? placementPatch(previous.frame, destination, settingsFor(row)) : null)
           : adjustment == null ? null : shrinking ? { compositionScale: adjustment } : { scale: adjustment, manualPosition: !canPlaceImage(row) };
-        const output = patch ? await runtime.run({ blob: commands.getImage(row.imageId)?.original, type, settings: { ...settingsFor(row), ...patch } })
+        const output = patch ? await runtime.run({ blob: commands.getImage(row.imageId)?.original, type, settings: renderSettings(workNow(), { ...settingsFor(row), ...patch }) })
           : previous;
         if (!active()) return;
         if (!output?.png) throw new Error('画像を表示できません。');

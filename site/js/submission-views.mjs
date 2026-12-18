@@ -1,7 +1,7 @@
 import { formalTitle } from './model.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
-import { settingsFor } from './production.mjs';
+import { renderSettings, settingsFor } from './production.mjs';
 import { consultationBox } from './consultation.mjs';
 import { imageProcessor } from './image-client.mjs';
 import { bytesText, publication, languages, textChecks, readListingJSON, listingPrompt, tagSuggestions,
@@ -201,7 +201,7 @@ export function submissionView(series, work, commands, runtime) {
       const source = commands.getImage(item?.imageId);
       if (!source?.original) continue;
       try {
-        const rendered = await runtime.run({ blob: source.original, type: latest.type, settings: settingsFor(item) });
+        const rendered = await runtime.run({ blob: source.original, type: latest.type, settings: renderSettings(latest, settingsFor(item)) });
         if (!recommendationPreview.isConnected || sequence !== selectionSequence) return;
         recommendationPreview.append(card(el('h3', {}, number),
           el('img', { src: runtime.url(rendered.png), class: 'image-checker image-thumb', alt: number + ' のおすすめ画像' })));
@@ -226,7 +226,7 @@ export function submissionView(series, work, commands, runtime) {
       const source = commands.getImage(item.imageId);
       if (!source?.original) continue;
       try {
-        const rendered = await thumbnailProcessor.run({ blob: source.original, type: work.type, settings: settingsFor(item), thumbnailSize: 64,
+        const rendered = await thumbnailProcessor.run({ blob: source.original, type: work.type, settings: renderSettings(work, settingsFor(item)), thumbnailSize: 64,
           customFonts: commands.getFonts(series.id) });
         if (!settings.isConnected) return;
         const bytes = new Uint8Array(await rendered.png.arrayBuffer());

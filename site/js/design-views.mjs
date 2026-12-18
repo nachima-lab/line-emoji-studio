@@ -6,7 +6,8 @@ import { el, link, title, heading, note, card, actions, button, labeled, errorBo
 
 const format = value => typeof value === 'boolean' ? (value ? 'オン' : 'オフ') : value || '（未入力）';
 function changeItem(change, labels, values) {
-  const display = value => change.key === 'textRecommendations' && value
+  const display = value => change.key === 'backgroundColor' && value ? value.name + '（' + value.hex + '）'
+    : change.key === 'textRecommendations' && value
     ? [value.font, value.direction && (value.direction === 'vertical' ? '縦書き' : '横書き'),
       value.side && '配置 ' + textSides[value.side], ...value.textColors.map(c => '文字色 ' + c.name + ' ' + c.hex),
       ...value.outlineColors.map(c => '縁色 ' + c.name + (c.hex ? ' ' + c.hex : ''))].filter(Boolean).join('、')
@@ -202,7 +203,7 @@ export function importView(work, commands, targetNumber) {
       const showChanges = (changes, group, labels, values) => plan.partial
         ? el('ul', { class: 'stack' }, changes.map(change => changeItem(change, labels, values)))
         : choices(changes, group, labels, keeps, values);
-      const setLabels = { name: '作品セット名', textRecommendations: '文字入れのおすすめ', ...referenceLabels };
+      const setLabels = { name: '作品セット名', textRecommendations: '文字入れのおすすめ', backgroundColor: '画像生成用の背景色', ...referenceLabels };
       const seriesLabels = { ...seriesFields, ...referenceLabels };
       const partialSummary = [
         ...plan.seriesChanges.map(change => 'シリーズ共通の「' + seriesLabels[change.key] + '」'),

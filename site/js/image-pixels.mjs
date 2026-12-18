@@ -1,5 +1,20 @@
 // Core pixel operations run in a Worker. Coordinates refer to source pixels.
-export function foreground(data, width, height, { transparent = true, threshold = 242 } = {}) {
+function matchesBackground(hex, threshold) {
+  if (!hex) return (data, p) => Math.min(data[p], data[p + 1], data[p + 2]) >= threshold;
+  const [r, g, b] = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
+  const tolerance = 255 - threshold;
+  return (data, p) => !(data[p] === 255 && data[p + 1] === 255 && data[p + 2] === 255)
+    && Math.max(Math.abs(data[p] - r), Math.abs(data[p + 1] - g), Math.abs(data[p + 2] - b)) <= tolerance;
+}
+
+export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor } = {}) {
+  if (backgroundColor) {
+    if (transparent) {
+      const matches = matchesBackground(backgroundColor, threshold);
+      for (let p = 0; p < data.length; p += 4) if (matches(data, p)) data[p + 3] = 0;
+    }
+    return alphaBounds(data, width, height, 16);
+  }
   if (transparent) {
     const visited = new Uint8Array(width * height);
     const queue = new Int32Array(visited.length);
@@ -110,11 +125,12 @@ export function scanOutput(data, width, height) {
 
 // A usable gutter spans the full opposite axis. Search near each expected boundary;
 // a busy boundary with no such gutter stays at the equal-grid cut.
-export function sheetCrops(data, width, height, cols, rows, sourceWidth = width, sourceHeight = height, threshold = 242) {
+export function sheetCrops(data, width, height, cols, rows, sourceWidth = width, sourceHeight = height, threshold = 242, backgroundColor) {
+  const matches = matchesBackground(backgroundColor, threshold);
   const occupiedX = new Uint8Array(width), occupiedY = new Uint8Array(height);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const p = 4 * (y * width + x);
-    if (data[p + 3] < 16 || Math.min(data[p], data[p + 1], data[p + 2]) >= threshold) continue;
+    if (data[p + 3] < 16 || matches(data, p)) continue;
     occupiedX[x] = occupiedY[y] = 1;
   }
   function cuts(occupied, count, sourceLength) {
@@ -188,7 +204,7 @@ export function applyStrokes(pixels, context, strokes, crop, width, height) {
   if (layer !== undefined) maskPixels(pixels, context.getImageData(0, 0, width, height).data);
 }
 
-export function cropBoundarySides(data, width, height, { threshold, transparent }) {
+export function cropBoundarySides(data, width, height, { threshold, transparent, backgroundColor }) {
   function touches(start, step, length) {
     const needed = Math.max(3, Math.ceil(length * .012));
     let run = 0;
@@ -197,7 +213,7 @@ export function cropBoundarySides(data, width, height, { threshold, transparent 
       const low = Math.min(data[p], data[p + 1], data[p + 2]);
       const high = Math.max(data[p], data[p + 1], data[p + 2]);
       const paleNeutral = low >= 225 && high - low <= 16;
-      if (data[p + 3] >= 128 && !paleNeutral && (transparent || low < threshold)) {
+      if (data[p + 3] >= 128 && (backgroundColor || (!paleNeutral && (transparent || low < threshold)))) {
         if (++run >= needed) return true;
       } else run = 0;
     }

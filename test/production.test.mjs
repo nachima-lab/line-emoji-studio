@@ -330,3 +330,31 @@ test('復元したシートで登録済み番号を差し替え、未登録番�
   assert.equal(untouched, work.designs[2]);
   assert.equal(output.work.imageBatch, historical);
 });
+
+test('指定色の透過は囲まれた背景色も除去し、白い縁と内側の白を保つ', () => {
+  const data = new Uint8ClampedArray(5 * 5 * 4);
+  for (let i = 0; i < 25; i++) data.set([0, 255, 0, 255], i * 4);
+  for (const index of [6, 7, 8, 11, 13, 16, 17, 18]) data.set([255, 255, 255, 255], index * 4);
+  data.set([5, 249, 6, 255], 12 * 4);
+  foreground(data, 5, 5, { backgroundColor: '#00FF00', threshold: 242 });
+  assert.equal(data[3], 0);
+  assert.equal(data[12 * 4 + 3], 0);
+  for (const index of [6, 7, 8, 11, 13, 16, 17, 18]) assert.equal(data[index * 4 + 3], 255);
+});
+
+test('飛び番号の作り直し指示と履歴が同じ編成になり、二重登録されない', async () => {
+  const { remakeBatch, rememberBatch } = await import('../site/js/production.mjs');
+  const series = createSeries('sticker', { name: '試験' });
+  const work = createWork(series, { name: '試験', count: 32 });
+  work.backgroundColor = { name: '緑', hex: '#00FF00' };
+  const batch = remakeBatch(['032', '027', '030']);
+  assert.deepEqual(batch.sheets, [{ numbers: ['027', '030', '032'], cols: 3, rows: 1 }]);
+  assert.deepEqual([remakeBatch(work.designs.slice(0, 8).map(item => item.number)).cols,
+    remakeBatch(work.designs.slice(0, 8).map(item => item.number)).rows], [4, 2]);
+  const saved = rememberBatch(work, batch);
+  assert.equal(rememberBatch(saved, remakeBatch(['030', '027', '032'])), saved);
+  const restored = replaceBatch(saved, pastBatches(saved)[0]);
+  assert.equal(restored.designs, work.designs);
+  assert.equal(batchFor(restored), batch);
+  assert.match(imagePrompt(series, work, batch.numbers, batch, true), /3列×1行[\s\S]*背景は緑（#00FF00）/);
+});

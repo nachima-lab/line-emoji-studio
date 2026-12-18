@@ -11,6 +11,10 @@ export const defaultFrame = { scale: 1, x: 0, y: 0, threshold: 242, transparent:
 export const importFrame = work => ({ ...defaultFrame, threshold: work.lastWhiteThreshold ?? defaultFrame.threshold });
 export const settingsFor = item => ({ ...defaultFrame, ...item.imageProduction?.settings });
 
+export function renderSettings(work, settings) {
+  return work.backgroundColor ? { ...settings, backgroundColor: work.backgroundColor.hex } : settings;
+}
+
 export const batchCounts = [4, 8, 12, 16, 24, 32, 40];
 export const sheetCapacity = { 4: [2, 2], 8: [4, 2], 12: [4, 3], 16: [4, 4], 24: [4, 6], 32: [4, 8], 40: [5, 8] };
 export function layoutFor(count) {
@@ -69,6 +73,20 @@ export function replaceBatch(work, next) {
   return revised;
 }
 
+export function remakeBatch(numbers) {
+  const ordered = [...new Set(numbers)].sort();
+  const layout = ordered.length <= 4 ? { cols: ordered.length, rows: 1 } : layoutFor(ordered.length);
+  return { count: 'all', numbers: ordered, ...layout, sheets: [{ numbers: ordered, ...layout }] };
+}
+
+export function rememberBatch(work, batch) {
+  const history = batchHistory(work);
+  const key = batchKey(batch);
+  if (!batch.numbers.length || history.has(key)) return work;
+  history.set(key, batch);
+  return { ...work, imageBatchHistory: [...history.values()], updatedAt: now() };
+}
+
 export function firstImportSheet(plan, pendingNumbers) {
   const firstPending = plan.sheets.findIndex(sheet => sheet.numbers.some(number => pendingNumbers.has(number)));
   return firstPending < 0 ? 0 : firstPending;
@@ -112,10 +130,13 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
       '）を別途添付します。' + (fixedCharacter ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
   const header = [corrections ? '次の番号の画像を作り直してください。' : 'LINE用の画像を生成してください。',
     layout.cols + '列×' + layout.rows + '行。左上から右へ、次の行へ進み、指定番号の順に配置してください。',
-    '背景は全面同じ色（白または透明）にしてください。各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
+    (work.backgroundColor ? '背景は' + work.backgroundColor.name + '（' + work.backgroundColor.hex
+      + '）で全面を均一に塗ってください。この色は絵柄には使わず、白い縁や白い部分は白で描いてください。'
+      : '背景は全面同じ色（白または透明）にしてください。') + '各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
     work.type === 'emoji' ? '絵文字は余白なし寄りで、セルの画像いっぱいに描いてください。' : 'スタンプは周囲に約10pxの余白を空けてください。',
     '主役 — ' + (protagonists[protagonist.value] ?? '各番号の設計に従う'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
-    ...Object.entries(seriesFields).filter(([key]) => key !== 'name' || series.settings.name).map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
+    ...Object.entries(seriesFields).filter(([key]) => (key !== 'name' || series.settings.name) && (key !== 'background' || !work.backgroundColor))
+      .map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
   if (multiple) header.push('各セルは別人として描いてください。同一人物の髪型・服装違いにしないでください。顔の輪郭、目鼻の配置、眉の形、口の大きさをセルごとに大きく変えてください。参照画像は質感・色・線・印刷感の基準であり、人物の同一性は引き継がないでください。');
   if (referenceMode !== 'none') {
     const referenceScope = fixedCharacter
