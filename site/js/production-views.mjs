@@ -39,15 +39,36 @@ export function productionView(series, work, commands) {
   const prompt = el('div');
   const remaining = work.designs.filter(item => item.complete && !item.imageId).length;
   const options = Object.fromEntries(batchCounts.filter(size => size <= remaining).map(size => [size, size + '個']));
-  if (work.imageBatch && typeof batch.count === 'number' && !Object.hasOwn(options, batch.count) && batch.numbers.length > 0) {
-    options[batch.count] = batch.count + '個（前回の編成）';
-  }
-  const count = select('今回作る個数', 'batchCount', { ...options, all: '残りすべて' }, Object.hasOwn(options, batch.count) ? batch.count : 'all');
+  const count = select('今回作る個数', 'batchCount', { ...options, all: '残りすべて' });
+  const countField = count.querySelector('select');
+  const previous = el('div');
+  const sheetImport = el('div');
   function refresh() {
+    const latest = commands.getWork(work.id);
+    batch = batchFor(latest);
+    const previousBatch = latest.previousImageBatch;
+    const savedCount = countField.querySelector('[data-saved-count]');
+    savedCount?.remove();
+    if (batch.count !== 'all' && !Object.hasOwn(options, batch.count)) {
+      countField.append(el('option', { value: batch.count, 'data-saved-count': '' }, batch.count + '個（現在の編成）'));
+    }
+    countField.value = batch.count;
+    previous.replaceChildren();
+    if (previousBatch) {
+      const numbers = previousBatch.numbers;
+      const label = numbers.length > 1 && numbers.every((number, i) => +number === +numbers[0] + i)
+        ? numbers[0] + '〜' + numbers.at(-1) : numbers.join('、') || '対象なし';
+      previous.append(button('前回のバッチに戻す（' + label + '）', () => {
+        update(() => commands.restorePreviousBatch(work.id), '前回のバッチに戻しました。');
+      }));
+    }
+    const pendingNumbers = new Set(latest.designs.filter(item => !item.imageId).map(item => item.number));
+    sheetImport.replaceChildren(...(batch.numbers.some(number => pendingNumbers.has(number))
+      ? [link('シート画像を分割して取り込む', routes.sheet(work), primary)] : []));
     current.textContent = batch.numbers.length ? '対象番号 — ' + batch.numbers.join('、')
       : '設計が完成した未登録の番号がありません。手持ちの画像はバラ画像から追加・差し替えできます。';
     prompt.replaceChildren(...batch.sheets.map((sheet, index) => {
-      const pending = sheet.numbers.filter(number => !commands.getWork(work.id).designs.find(item => item.number === number)?.imageId);
+      const pending = sheet.numbers.filter(number => pendingNumbers.has(number));
       const layout = layoutFields(sheet, (cols, rows) => {
         try {
           validLayout(cols, rows);
@@ -57,23 +78,25 @@ export function productionView(series, work, commands) {
       });
       return card(heading(sheetLabel(sheet, index)), note(pending.length ? '未登録 — ' + pending.join('、') : '登録済み'), layout,
         pending.length ? link('シート' + (index + 1) + 'を取り込む', routes.sheet(work, index)) : null,
-        sheet.cols * sheet.rows >= sheet.numbers.length ? promptBox(imagePrompt(series, work, sheet.numbers, sheet))
+        sheet.cols * sheet.rows >= sheet.numbers.length ? promptBox(imagePrompt(series, latest, sheet.numbers, sheet))
           : note('全対象を配置するには ' + sheet.numbers.length + ' セル以上が必要です。'));
     }));
   }
   function save(next, text) {
+    update(() => commands.saveBatch(work.id, next), text);
+  }
+  function update(apply, text) {
     try {
-      commands.saveBatch(work.id, next);
-      batch = next;
+      apply();
       result.textContent = text;
       message(error);
       refresh();
     } catch (failure) { message(error, failure); }
   }
-  const requested = () => count.querySelector('select').value === 'all' ? 'all' : Number(count.querySelector('select').value);
+  const requested = () => countField.value === 'all' ? 'all' : Number(countField.value);
   function regroup(single = false) {
     const next = batchFor(commands.getWork(work.id), requested(), true, single);
-    save(next, next.numbers.length + '件を' + next.sheets.length + '枚のシートに編成しました。');
+    update(() => commands.regroupBatch(work.id, next), next.numbers.length + '件を' + next.sheets.length + '枚のシートに編成しました。');
   }
   count.addEventListener('change', () => regroup());
   refresh();
@@ -84,12 +107,12 @@ export function productionView(series, work, commands) {
     card(heading('今回作る画像'), note('設計が完成した未登録の番号を順に選び、通常は8セル単位で分けます。8〜16個ずつのシートが作りやすいです。'),
       count, current, note('1枚にまとめる場合の配置候補 — ' + Object.entries(sheetCapacity).map(([size, [cols, rows]]) => size + '個 ' + cols + '×' + rows).join('、')),
       button('未登録の番号でバッチを組み直す', () => regroup()),
-      button('今回の対象を1枚にまとめる', () => regroup(true)), result, error,
+      button('今回の対象を1枚にまとめる', () => regroup(true)), previous, result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
     referenceSettings('works', work, commands, series),
     prompt,
     card(heading('生成した画像を取り込む'), note('複数の絵を1枚に並べた画像を、配置に沿って分けます。'),
-      link('シート画像を分割して取り込む', routes.sheet(work), primary),
+      sheetImport,
       note('1番号ずつの画像を追加します。登録済みの番号に割り当てると差し替えになります。'),
       link('バラ画像を追加・差し替えする', routes.loose(work), 'button')),
     actions(link('登録画像を調整・確認する', routes.review(work)), link('作品セットに戻る', routes.work(work)))];

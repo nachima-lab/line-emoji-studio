@@ -10,7 +10,7 @@ import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
 import { appendDesignChange, previewDesign, applyDesign, newSeriesDesign } from './design.mjs';
 import { itemEditor, importView, exportView } from './design-views.mjs';
-import { registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
+import { batchFor, replaceBatch, swapPreviousBatch, registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
 import { imageProcessor } from './image-client.mjs';
 import { productionView, sheetView, looseView } from './production-views.mjs';
 import { imageEditor, reviewView } from './image-review-views.mjs';
@@ -459,10 +459,23 @@ async function start() {
       if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
       stage('works', { ...work, imageBatch, updatedAt: now() });
     },
+    regroupBatch(id, batch) {
+      const work = tables.works.get(id);
+      const revised = replaceBatch(work, batch);
+      if (revised !== work) stage('works', revised);
+    },
+    restorePreviousBatch(id) {
+      const work = tables.works.get(id);
+      const revised = swapPreviousBatch(work);
+      if (revised !== work) stage('works', revised);
+    },
     async registerImages(id, sources, assignments, origin, imageBatch) {
       await exclusive(async () => {
-        const rows = registerImageRows(tables.works.get(id), sources, assignments, origin);
-        await commitNow({ works: [{ ...rows.work, ...(imageBatch ? { imageBatch } : {}) }], images: rows.images });
+        const work = tables.works.get(id);
+        const current = imageBatch ?? batchFor(work);
+        const rows = registerImageRows(work, sources, assignments, origin);
+        // Save a derived batch before registering images changes its eligible numbers.
+        await commitNow({ works: [{ ...rows.work, ...(current.numbers.length ? { imageBatch: current } : {}) }], images: rows.images });
       });
     },
     async commitImageEdit(id, number, transform) {

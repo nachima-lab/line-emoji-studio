@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
 import JSZip from 'jszip';
 import { createSeries, createWork } from '../site/js/model.mjs';
-import { batchFor, imagePrompt, numberFromFile, registerImageRows, reviseFrame, reviewImage, defaultFrame, automaticShrink, canShrinkImage } from '../site/js/production.mjs';
+import { batchFor, replaceBatch, swapPreviousBatch, imagePrompt, numberFromFile, registerImageRows, reviseFrame, reviewImage, defaultFrame, automaticShrink, canShrinkImage } from '../site/js/production.mjs';
 import { foreground, placement, sheetCell } from '../site/js/image-pixels.mjs';
 import { encodePNG } from '../site/js/image-png.mjs';
 import { exportBackup, inspectBackup, duplicateBackup } from '../site/js/backup.mjs';
@@ -91,6 +91,7 @@ test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式
   initial.work.designs[1] = reviseFrame(second, { strokes });
   initial.work.lastImageNumber = '002';
   initial.work.imageBatch = batchFor(work, 'all', true);
+  initial.work.previousImageBatch = batchFor(work);
   const replacement = registerImageRows(initial.work, files, [{ number: '001', source: 0, crop, result: valid }], 'loose');
   assert.equal(replacement.images.length, 1);
   assert.equal(replacement.work.designs[0].imageProduction.reviewHistory.at(-1).from, 'ok');
@@ -105,6 +106,7 @@ test('差し替え履歴と画像参照の共有、判定・調整・旧v1形式
   const restoredWork = restored.works[0];
   assert.equal(restoredWork.lastImageNumber, '002');
   assert.deepEqual(restoredWork.imageBatch, initial.work.imageBatch);
+  assert.deepEqual(restoredWork.previousImageBatch, initial.work.previousImageBatch);
   const preserved = restoredWork.designs[1];
   assert.deepEqual(preserved.imageProduction.settings.strokes, strokes);
   assert.deepEqual(preserved.imageProduction.sourceCrop, crop);
@@ -257,4 +259,29 @@ test('一括OKは選択した全画像が判定済みで空白・エラーがな
   for (const invalid of [undefined, { blank: true }, { error: 'failed' }]) {
     assert.ok(!canBatchApprove([valid, invalid]));
   }
+});
+
+test('再編成で直前のバッチだけを保存し、画像が登録済みでも配置と指示を往復できる', () => {
+  const { series, work } = fixture();
+  assert.equal(swapPreviousBatch(work), work);
+  const original = batchFor(work);
+  const oneSheet = batchFor(work, 'all', true, true);
+  const regrouped = replaceBatch(work, oneSheet);
+  assert.deepEqual(regrouped.previousImageBatch, original);
+  assert.equal(regrouped.imageBatch.sheets.length, 1);
+  assert.equal(replaceBatch(regrouped, oneSheet), regrouped);
+
+  const registered = { ...regrouped, designs: work.designs.map((item, index) => item.complete
+    ? { ...item, imageId: 'image-' + index, imageReview: index % 2 ? 'ok' : 'pending',
+      imageProduction: { settings: { textParts: [{ text: '保持' }] } } } : item) };
+  const empty = batchFor(registered, 4, true);
+  const current = replaceBatch(registered, empty);
+  const restored = swapPreviousBatch(current);
+  assert.deepEqual(batchFor(restored), oneSheet);
+  assert.deepEqual(restored.previousImageBatch, empty);
+  assert.equal(restored.designs, registered.designs);
+  const [sheet] = batchFor(restored).sheets;
+  assert.equal(sheet.numbers.every(number => restored.designs.find(item => item.number === number).imageId), true);
+  assert.equal(imagePrompt(series, restored, sheet.numbers, sheet), imagePrompt(series, work, sheet.numbers, sheet));
+  assert.deepEqual(batchFor(swapPreviousBatch(restored)), empty);
 });

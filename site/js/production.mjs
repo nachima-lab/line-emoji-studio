@@ -21,7 +21,7 @@ export function layoutFor(count) {
 export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = false, single = false) {
   const completed = work.designs.filter(item => item.complete);
   const saved = work.imageBatch;
-  if (!regroup && saved?.sheets?.length) return saved;
+  if (!regroup && (saved?.sheets?.length || (work.previousImageBatch && Array.isArray(saved?.sheets)))) return saved;
   if (!regroup && saved?.numbers?.length && saved.numbers.length <= 8
     && saved.numbers.every(number => completed.some(item => item.number === number))) {
     return { ...saved, sheets: [{ numbers: saved.numbers, cols: saved.cols, rows: saved.rows }] };
@@ -36,6 +36,19 @@ export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = fa
   }
   return { count, numbers, sheets, ...layoutFor(Math.min(numbers.length, step)) };
 }
+export function replaceBatch(work, next) {
+  const current = batchFor(work);
+  if (JSON.stringify(current) === JSON.stringify(next)) return work;
+  return { ...work, imageBatch: next,
+    ...(current.numbers.length || work.previousImageBatch ? { previousImageBatch: current } : {}),
+    updatedAt: now() };
+}
+
+export function swapPreviousBatch(work) {
+  if (!work.previousImageBatch) return work;
+  return { ...work, imageBatch: work.previousImageBatch, previousImageBatch: batchFor(work), updatedAt: now() };
+}
+
 export const sheetLabel = (sheet, index) => 'シート' + (index + 1) + '（' + sheet.numbers[0] + '〜' + sheet.numbers.at(-1) + '）';
 export const initialPosition = item => {
   const { scale, x, y } = settingsFor(item);
