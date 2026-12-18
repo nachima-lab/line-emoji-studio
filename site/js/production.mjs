@@ -21,7 +21,7 @@ export function layoutFor(count) {
 export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = false, single = false) {
   const completed = work.designs.filter(item => item.complete);
   const saved = work.imageBatch;
-  if (!regroup && (saved?.sheets?.length || (work.previousImageBatch && Array.isArray(saved?.sheets)))) return saved;
+  if (!regroup && (saved?.sheets?.length || ((work.previousImageBatch || work.imageBatchHistory?.length) && Array.isArray(saved?.sheets)))) return saved;
   if (!regroup && saved?.numbers?.length && saved.numbers.length <= 8
     && saved.numbers.every(number => completed.some(item => item.number === number))) {
     return { ...saved, sheets: [{ numbers: saved.numbers, cols: saved.cols, rows: saved.rows }] };
@@ -36,17 +36,37 @@ export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = fa
   }
   return { count, numbers, sheets, ...layoutFor(Math.min(numbers.length, step)) };
 }
-export function replaceBatch(work, next) {
-  const current = batchFor(work);
-  if (JSON.stringify(current) === JSON.stringify(next)) return work;
-  return { ...work, imageBatch: next,
-    ...(current.numbers.length || work.previousImageBatch ? { previousImageBatch: current } : {}),
-    updatedAt: now() };
+const batchKey = batch => JSON.stringify([batch.numbers,
+  (batch.sheets ?? [batch]).map(sheet => [sheet.numbers, sheet.cols, sheet.rows])]);
+
+function batchHistory(work) {
+  const batches = [...(work.imageBatchHistory ?? [])];
+  if (work.previousImageBatch) {
+    const old = work.previousImageBatch;
+    batches.push(old.sheets ? old : { ...old, sheets: [{ numbers: old.numbers, cols: old.cols, rows: old.rows }] });
+  }
+  const unique = new Map();
+  for (const batch of batches) if (!unique.has(batchKey(batch))) unique.set(batchKey(batch), batch);
+  return unique;
 }
 
-export function swapPreviousBatch(work) {
-  if (!work.previousImageBatch) return work;
-  return { ...work, imageBatch: work.previousImageBatch, previousImageBatch: batchFor(work), updatedAt: now() };
+export function pastBatches(work, current = batchFor(work)) {
+  const history = batchHistory(work);
+  history.delete(batchKey(current));
+  return [...history.values()].reverse();
+}
+
+export function replaceBatch(work, next) {
+  const current = batchFor(work);
+  if (batchKey(current) === batchKey(next)) {
+    return current.count === next.count ? work : { ...work, imageBatch: next, updatedAt: now() };
+  }
+  const history = batchHistory(work);
+  const key = batchKey(current);
+  if ((current.numbers.length || history.size) && !history.has(key)) history.set(key, current);
+  const revised = { ...work, imageBatch: next, imageBatchHistory: [...history.values()], updatedAt: now() };
+  delete revised.previousImageBatch;
+  return revised;
 }
 
 export const sheetLabel = (sheet, index) => 'シート' + (index + 1) + '（' + sheet.numbers[0] + '〜' + sheet.numbers.at(-1) + '）';

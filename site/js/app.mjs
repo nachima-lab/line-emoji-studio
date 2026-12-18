@@ -10,7 +10,7 @@ import { readRoute, routes } from './router.mjs';
 import * as views from './views.mjs';
 import { appendDesignChange, previewDesign, applyDesign, newSeriesDesign } from './design.mjs';
 import { itemEditor, importView, exportView } from './design-views.mjs';
-import { batchFor, replaceBatch, swapPreviousBatch, registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
+import { batchFor, replaceBatch, registerImageRows, reviseFrame, reviewImage, matchDuplicates } from './production.mjs';
 import { imageProcessor } from './image-client.mjs';
 import { productionView, sheetView, looseView } from './production-views.mjs';
 import { imageEditor, reviewView } from './image-review-views.mjs';
@@ -462,11 +462,6 @@ async function start() {
     regroupBatch(id, batch) {
       const work = tables.works.get(id);
       const revised = replaceBatch(work, batch);
-      if (revised !== work) stage('works', revised);
-    },
-    restorePreviousBatch(id) {
-      const work = tables.works.get(id);
-      const revised = swapPreviousBatch(work);
       if (revised !== work) stage('works', revised);
     },
     async registerImages(id, sources, assignments, origin, imageBatch) {
