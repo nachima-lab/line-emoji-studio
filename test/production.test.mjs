@@ -297,3 +297,36 @@ test('再編成と復元は過去バッチを重複なく残し、登録済み�
   const sameLayout = { ...original, count: 'all' };
   assert.equal(replaceBatch(migrated, sameLayout).imageBatchHistory.length, 2);
 });
+
+test('復元したシートで登録済み番号を差し替え、未登録番号を同時に追加できる', async () => {
+  const { firstImportSheet } = await import('../site/js/production.mjs');
+  const { work } = fixture();
+  const historical = batchFor(work, 'all', true);
+  work.designs[0].imageId = 'old-image';
+  work.designs[0].imageReview = 'fix';
+  work.designs[2].imageId = 'untouched';
+  work.designs[2].imageReview = 'ok';
+  work.designs[2].imageProduction = { settings: { textParts: [{ text: '保持' }] } };
+  work.imageIds = ['old-image', 'untouched'];
+  const newer = replaceBatch({ ...work, imageBatch: historical }, batchFor(work, 4, true));
+  const restored = replaceBatch(newer, pastBatches(newer)[0]);
+  const plan = batchFor(restored);
+  assert.equal(firstImportSheet(plan, new Set(['009'])), 1);
+  assert.equal(firstImportSheet(plan, new Set()), 0);
+  const [sheet] = plan.sheets;
+  assert.deepEqual([sheet.cols, sheet.rows], [4, 2]);
+
+  const output = registerImageRows(restored, [{ blob: new Blob(['sheet']), name: 'sheet.png' }], [
+    { number: sheet.numbers[0], source: 0, crop: { x: 0, y: 0, width: 50, height: 50 } },
+    { number: sheet.numbers[1], source: 0, crop: { x: 50, y: 0, width: 50, height: 50 } }
+  ], 'sheet');
+  const [replaced, added, untouched] = output.work.designs;
+  assert.equal(replaced.imageReview, 'pending');
+  assert.equal(replaced.imageProduction.origin, 'replacement');
+  assert.equal(added.imageProduction.origin, 'sheet');
+  assert.notEqual(replaced.imageId, 'old-image');
+  assert.equal(replaced.imageId, added.imageId);
+  assert.notDeepEqual(replaced.imageProduction.sourceCrop, added.imageProduction.sourceCrop);
+  assert.equal(untouched, work.designs[2]);
+  assert.equal(output.work.imageBatch, historical);
+});

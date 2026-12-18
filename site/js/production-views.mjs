@@ -1,7 +1,7 @@
 import { letteringMark } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
-import { batchCounts, batchFor, pastBatches, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { batchCounts, batchFor, pastBatches, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
@@ -66,8 +66,9 @@ export function productionView(series, work, commands) {
       });
     }));
     const pendingNumbers = new Set(latest.designs.filter(item => !item.imageId).map(item => item.number));
-    sheetImport.replaceChildren(...(batch.numbers.some(number => pendingNumbers.has(number))
-      ? [link('シート画像を分割して取り込む', routes.sheet(work), primary)] : []));
+    const hasPending = batch.numbers.some(number => pendingNumbers.has(number));
+    sheetImport.replaceChildren(...(batch.sheets.length
+      ? [link(hasPending ? 'シート画像を分割して取り込む' : 'シート画像で差し替え取り込む', routes.sheet(work), primary)] : []));
     current.textContent = batch.numbers.length ? '対象番号 — ' + batch.numbers.join('、')
       : '設計が完成した未登録の番号がありません。手持ちの画像はバラ画像から追加・差し替えできます。';
     prompt.replaceChildren(...batch.sheets.map((sheet, index) => {
@@ -80,7 +81,7 @@ export function productionView(series, work, commands) {
         } catch (failure) { message(error, failure); }
       });
       return card(heading(sheetLabel(sheet, index)), note(pending.length ? '未登録 — ' + pending.join('、') : '登録済み'), layout,
-        pending.length ? link('シート' + (index + 1) + 'を取り込む', routes.sheet(work, index)) : null,
+        link('シート' + (index + 1) + (pending.length ? 'を取り込む' : 'で差し替える'), routes.sheet(work, index)),
         sheet.cols * sheet.rows >= sheet.numbers.length ? promptBox(imagePrompt(series, latest, sheet.numbers, sheet))
           : note('全対象を配置するには ' + sheet.numbers.length + ' セル以上が必要です。'));
     }));
@@ -139,10 +140,11 @@ function importActions(work, result) {
 export function sheetView(work, commands, runtime, index = null) {
   let plan = batchFor(work);
   const pending = sheet => sheet.numbers.filter(number => !commands.getWork(work.id).designs.find(item => item.number === number)?.imageId);
-  const requested = index == null ? plan.sheets.findIndex(sheet => pending(sheet).length) : index;
+  const pendingNumbers = new Set(work.designs.filter(item => !item.imageId).map(item => item.number));
+  const replacing = plan.numbers.length > 0 && plan.numbers.every(number => !pendingNumbers.has(number));
+  const requested = index ?? firstImportSheet(plan, pendingNumbers);
   const selected = Math.max(0, Math.min(requested, plan.sheets.length - 1));
-  let batch = requested === -1 && index == null ? { numbers: [], cols: 4, rows: 2 }
-    : plan.sheets[selected] ?? { numbers: [], cols: 4, rows: 2 };
+  let batch = plan.sheets[selected] ?? { numbers: [], cols: 4, rows: 2 };
   const field = picker();
   const result = el('p', { role: 'status' });
   const box = errorBox();
@@ -216,7 +218,8 @@ export function sheetView(work, commands, runtime, index = null) {
           updateSummary();
         }) : null;
         preview.append(card(heading('セル ' + (i + 1) + (number ? ' → ' + number : '（対象外）')), image,
-          number && latest.designs.find(item => item.number === number)?.imageId ? note('登録済み画像を差し替えます。') : null,
+          number ? note(latest.designs.find(item => item.number === number)?.imageId
+            ? '登録済み画像を差し替え、未確認に戻します。' : '未登録の番号に画像を追加します。') : null,
           notice, tool ? button(number + ' の切り出し枠を調整する', tool.open) : null, tool?.dialog));
       }
       updateSummary();
@@ -230,7 +233,7 @@ export function sheetView(work, commands, runtime, index = null) {
             await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', plan);
             confirmArea.replaceChildren();
             result.textContent = assignments.length + '件を登録しました。' + (warned().length ? '警告 — ' + warned().join('、') : '');
-            const following = plan.sheets.findIndex((sheet, i) => i > selected && pending(sheet).length);
+            const following = plan.sheets.findIndex((sheet, i) => i > selected && (replacing || pending(sheet).length));
             next.replaceChildren(el('div', {}, following < 0 ? null : link(sheetLabel(plan.sheets[following], following) + 'の取り込みへ進む', routes.sheet(work, following), primary),
               note('未登録の対象 — ' + (plan.sheets.flatMap(pending).join('、') || 'なし')), importActions(work, true)));
           } catch (error) { message(box, error); }
@@ -249,7 +252,7 @@ export function sheetView(work, commands, runtime, index = null) {
     }
   }
   field.addEventListener('change', () => { selectedFile = field.files[0]; void inspect(); });
-  return [title('シート画像を分割して取り込む'),
+  return [title(replacing ? 'シート画像で差し替え取り込む' : 'シート画像を分割して取り込む'),
     card(batch.numbers.length ? heading(sheetLabel(batch, selected)) : null, note('生成指示と同じ配置で左上から番号順に分けます。絵の間の余白を探し、見つからない境界は等分します。'),
       note('割り当てる番号 — ' + (batch.numbers.join('、') || '対象なし')), layout, labeled('シート画像を選ぶ', field),
       button('分割プレビューを確認する', inspect), result, box),

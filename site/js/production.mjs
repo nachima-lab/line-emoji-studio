@@ -69,6 +69,11 @@ export function replaceBatch(work, next) {
   return revised;
 }
 
+export function firstImportSheet(plan, pendingNumbers) {
+  const firstPending = plan.sheets.findIndex(sheet => sheet.numbers.some(number => pendingNumbers.has(number)));
+  return firstPending < 0 ? 0 : firstPending;
+}
+
 export const sheetLabel = (sheet, index) => 'シート' + (index + 1) + '（' + sheet.numbers[0] + '〜' + sheet.numbers.at(-1) + '）';
 export const initialPosition = item => {
   const { scale, x, y } = settingsFor(item);
