@@ -9,7 +9,7 @@ import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
-import { remakeBatch, renderSettings, canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
+import { batchKey, remakeBatch, renderSettings, canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
 import { promptBox } from './production-views.mjs';
@@ -584,7 +584,20 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   const counts = el('p', {});
   const reviewCounts = el('p', { role: 'status' });
   const selectionPanel = el('section');
-  const images = el('div', { class: 'review-grid' });
+  const backgrounds = { checker: '市松模様', white: '白', gray: 'グレー', black: '黒' };
+  const selectedBackground = Object.hasOwn(backgrounds, work.reviewBackground) ? work.reviewBackground : 'checker';
+  const images = el('div', { class: 'review-grid', 'data-review-background': selectedBackground });
+  const background = select('プレビュー背景', 'reviewBackground', backgrounds, selectedBackground);
+  background.addEventListener('change', event => {
+    try {
+      commands.saveReviewBackground(work.id, event.target.value);
+      images.dataset.reviewBackground = event.target.value;
+      message(box);
+    } catch (error) {
+      event.target.value = images.dataset.reviewBackground;
+      message(box, error);
+    }
+  });
   const onlyFix = el('input', { type: 'checkbox', onchange: () => draw() });
   const remake = el('div');
   const records = new Map();
@@ -723,7 +736,8 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
     try { commands.rememberRemakeBatch(work.id, batch); }
     catch (error) { message(box, error); return; }
     remake.replaceChildren(promptBox(imagePrompt(series, withResults, batch.numbers, batch, true),
-      '作り直し指示 — ' + batch.numbers.join('、')));
+      '作り直し指示 — ' + batch.numbers.join('、')),
+      link('このシートを差し替え取り込む', routes.sheet(work, null, batchKey(batch)), primary));
     result.textContent = numbers.length + '件の作り直し指示を表示しました。';
   }
 
@@ -933,7 +947,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
         button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),
       button('画像のチェックをやり直す', () => scan(registered, true)),
       note('チェックに失敗したときや、表示が古いときに押してください。'),
-      labeled('要修正のみ表示', onlyFix), progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
+      background, labeled('要修正のみ表示', onlyFix), progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
       link('画像制作を開く', routes.production(work), primary)),
     selectionPanel, remake, images, batchDialog,
     actions(link('画像制作に戻る', routes.production(work)), link('作品セットに戻る', routes.work(work)))];

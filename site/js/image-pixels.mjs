@@ -2,17 +2,63 @@
 function matchesBackground(hex, threshold) {
   if (!hex) return (data, p) => Math.min(data[p], data[p + 1], data[p + 2]) >= threshold;
   const [r, g, b] = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
-  const tolerance = 255 - threshold;
+  const tolerance = Math.max(20, 255 - threshold);
   return (data, p) => !(data[p] === 255 && data[p + 1] === 255 && data[p + 2] === 255)
     && Math.max(Math.abs(data[p] - r), Math.abs(data[p + 1] - g), Math.abs(data[p + 2] - b)) <= tolerance;
 }
 
+// A white edge composited over the key color lies between the key and white.
+// Follow that ramp only from cleared background so disconnected pink artwork is preserved.
+function removeKeyFringe(data, width, height, hex, threshold) {
+  const matches = matchesBackground(hex, threshold);
+  const key = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
+  const towardWhite = key.map(channel => 255 - channel);
+  const lengthSquared = towardWhite.reduce((sum, channel) => sum + channel * channel, 0);
+  const visited = new Uint8Array(width * height);
+  const queue = new Int32Array(visited.length);
+  let tail = 0;
+  for (let i = 0; i < visited.length; i++) {
+    const p = i * 4;
+    if (data[p + 3] === 0 || matches(data, p)) {
+      data[p + 3] = 0;
+      visited[i] = 1;
+      queue[tail++] = i;
+    }
+  }
+  function visit(i) {
+    if (visited[i] || !lengthSquared) return;
+    visited[i] = 1;
+    const p = i * 4;
+    let opacity = 0;
+    for (let channel = 0; channel < 3; channel++) {
+      opacity += (data[p + channel] - key[channel]) * towardWhite[channel];
+    }
+    opacity /= lengthSquared;
+    // Pure white is the solid endpoint of the ramp.
+    if (opacity <= 0 || opacity >= 1) return;
+    for (let channel = 0; channel < 3; channel++) {
+      if (Math.abs(data[p + channel] - key[channel] - opacity * towardWhite[channel]) > 12) return;
+    }
+    if (opacity < .16) data[p + 3] = 0;
+    else {
+      // The recovered foreground of this ramp is white, with no key-color tint.
+      data[p] = data[p + 1] = data[p + 2] = 255;
+      data[p + 3] = Math.round(data[p + 3] * opacity);
+    }
+    queue[tail++] = i;
+  }
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head];
+    if (i % width) visit(i - 1);
+    if (i % width < width - 1) visit(i + 1);
+    if (i >= width) visit(i - width);
+    if (i < visited.length - width) visit(i + width);
+  }
+}
+
 export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor } = {}) {
   if (backgroundColor) {
-    if (transparent) {
-      const matches = matchesBackground(backgroundColor, threshold);
-      for (let p = 0; p < data.length; p += 4) if (matches(data, p)) data[p + 3] = 0;
-    }
+    if (transparent) removeKeyFringe(data, width, height, backgroundColor, threshold);
     return alphaBounds(data, width, height, 16);
   }
   if (transparent) {

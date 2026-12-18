@@ -40,7 +40,7 @@ export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = fa
   }
   return { count, numbers, sheets, ...layoutFor(Math.min(numbers.length, step)) };
 }
-const batchKey = batch => JSON.stringify([batch.numbers,
+export const batchKey = batch => JSON.stringify([batch.numbers,
   (batch.sheets ?? [batch]).map(sheet => [sheet.numbers, sheet.cols, sheet.rows])]);
 
 function batchHistory(work) {
@@ -52,6 +52,10 @@ function batchHistory(work) {
   const unique = new Map();
   for (const batch of batches) if (!unique.has(batchKey(batch))) unique.set(batchKey(batch), batch);
   return unique;
+}
+
+export function findSavedBatch(work, key) {
+  return batchHistory(work).get(key);
 }
 
 export function pastBatches(work, current = batchFor(work)) {

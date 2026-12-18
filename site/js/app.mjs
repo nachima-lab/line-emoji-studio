@@ -459,6 +459,10 @@ async function start() {
       if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
       stage('works', { ...work, imageBatch, updatedAt: now() });
     },
+    saveReviewBackground(id, background) {
+      const work = tables.works.get(id);
+      stage('works', { ...work, reviewBackground: background });
+    },
     rememberRemakeBatch(id, batch) {
       const work = tables.works.get(id);
       const revised = rememberBatch(work, batch);
@@ -617,9 +621,12 @@ async function start() {
       case 'production':
         if (validWork) content = productionView(series, work, commands);
         break;
-      case 'sheet':
-        if (validWork) content = sheetView(work, commands, runtime, route.query?.startsWith('sheet=') && /^sheet=\d+$/.test(route.query) ? Number(route.query.slice(6)) : null);
+      case 'sheet': {
+        const query = new URLSearchParams(route.query);
+        const index = query.get('sheet');
+        if (validWork) content = sheetView(work, commands, runtime, /^\d+$/.test(index ?? '') ? Number(index) : null, query.get('batch'));
         break;
+      }
       case 'lettering':
         if (validWork) content = letteringView(work, commands, runtime, route.number);
         break;

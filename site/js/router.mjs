@@ -8,7 +8,13 @@ export const routes = {
   import: row => routes.work(row) + '/import',
   export: row => routes.work(row) + '/export',
   production: row => routes.work(row) + '/production',
-  sheet: (row, index) => routes.work(row) + '/sheet' + (index == null ? '' : '?sheet=' + index),
+  sheet: (row, index, batch) => {
+    const query = new URLSearchParams();
+    if (index != null) query.set('sheet', index);
+    if (batch != null) query.set('batch', batch);
+    const search = query.toString();
+    return routes.work(row) + '/sheet' + (search ? '?' + search : '');
+  },
   lettering: (row, number) => routes.work(row) + '/lettering' + (number ? '/' + number : ''),
   loose: row => routes.work(row) + '/loose',
   review: row => routes.work(row) + '/review',

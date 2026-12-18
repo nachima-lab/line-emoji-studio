@@ -358,3 +358,33 @@ test('飛び番号の作り直し指示と履歴が同じ編成になり、二�
   assert.equal(batchFor(restored), batch);
   assert.match(imagePrompt(series, work, batch.numbers, batch, true), /3列×1行[\s\S]*背景は緑（#00FF00）/);
 });
+
+test('作り直しの直接リンクを開いても、現在の編成と別の履歴は保持される', async () => {
+  const { batchKey, findSavedBatch, remakeBatch, rememberBatch } = await import('../site/js/production.mjs');
+  const { routes } = await import('../site/js/router.mjs');
+  const { work } = fixture();
+  const first = remakeBatch(['003', '010']);
+  const second = remakeBatch(['001', '002']);
+  const withHistory = rememberBatch(rememberBatch(work, first), second);
+  for (const batch of [first, second]) {
+    const query = new URLSearchParams(routes.sheet(work, null, batchKey(batch)).split('?')[1]);
+    assert.deepEqual(findSavedBatch(withHistory, query.get('batch')), batch);
+  }
+  assert.deepEqual(batchFor(withHistory), batchFor(work));
+  assert.deepEqual(pastBatches(withHistory), [second, first]);
+  assert.equal(rememberBatch(withHistory, first), withHistory);
+  assert.equal(findSavedBatch(withHistory, 'missing'), undefined);
+  assert.equal(pastBatches(replaceBatch(withHistory, first)).includes(first), false);
+});
+
+test('マゼンタと白の境目は無彩色の半透明にし、白と離れたピンクを保持する', () => {
+  const data = new Uint8ClampedArray([
+    255, 0, 255, 255, 255, 30, 255, 255, 255, 140, 255, 255,
+    255, 242, 255, 255, 255, 255, 255, 255, 255, 140, 255, 255
+  ]);
+  foreground(data, 6, 1, { backgroundColor: '#FF00FF', threshold: 242 });
+  assert.deepEqual([...data], [
+    255, 0, 255, 0, 255, 30, 255, 0, 255, 255, 255, 140,
+    255, 255, 255, 242, 255, 255, 255, 255, 255, 140, 255, 255
+  ]);
+});

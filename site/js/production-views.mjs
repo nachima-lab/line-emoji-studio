@@ -1,7 +1,7 @@
 import { letteringMark } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
-import { renderSettings, batchCounts, batchFor, pastBatches, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { renderSettings, batchCounts, batchFor, pastBatches, batchKey, findSavedBatch, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
@@ -61,9 +61,11 @@ export function productionView(series, work, commands) {
       const label = numbers.length > 1 && numbers.every((number, i) => +number === +numbers[0] + i)
         ? numbers[0] + '〜' + numbers.at(-1) : numbers.join('、') || '対象なし';
       const layout = previous.sheets.map(sheet => sheet.cols + '×' + sheet.rows).join('／');
-      return button(label + (layout ? '（' + layout + '）' : ''), () => {
-        update(() => commands.regroupBatch(work.id, previous), '過去のバッチに切り替えました。');
-      });
+      return el('div', {},
+        button(label + (layout ? '（' + layout + '）' : ''), () => {
+          update(() => commands.regroupBatch(work.id, previous), '過去のバッチに切り替えました。');
+        }),
+        previous.sheets.length ? link(label + ' のシートを取り込む', routes.sheet(work, null, batchKey(previous))) : null);
     }));
     const pendingNumbers = new Set(latest.designs.filter(item => !item.imageId).map(item => item.number));
     const hasPending = batch.numbers.some(number => pendingNumbers.has(number));
@@ -109,16 +111,15 @@ export function productionView(series, work, commands) {
   return [title('画像制作'), note('設計 → 画像制作 → 画像確認 → 提出データ'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
     card(heading('今回作る画像'), note('設計が完成した未登録の番号を順に選び、通常は8セル単位で分けます。8〜16個ずつのシートが作りやすいです。'),
-      count, current, note('1枚にまとめる場合の配置候補 — ' + Object.entries(sheetCapacity).map(([size, [cols, rows]]) => size + '個 ' + cols + '×' + rows).join('、')),
+      count, current, sheetImport, link('バラ画像を追加・差し替えする', routes.loose(work), 'button'),
+      note('1枚にまとめる場合の配置候補 — ' + Object.entries(sheetCapacity).map(([size, [cols, rows]]) => size + '個 ' + cols + '×' + rows).join('、')),
       button('未登録の番号でバッチを組み直す', () => regroup()),
       button('今回の対象を1枚にまとめる', () => regroup(true)), history, result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
-    referenceSettings('works', work, commands, series),
+    counts.registered || work.imageBatch || work.imageBatchHistory?.length
+      ? el('details', {}, el('summary', {}, '参照画像'), referenceSettings('works', work, commands, series))
+      : referenceSettings('works', work, commands, series),
     prompt,
-    card(heading('生成した画像を取り込む'), note('複数の絵を1枚に並べた画像を、配置に沿って分けます。'),
-      sheetImport,
-      note('1番号ずつの画像を追加します。登録済みの番号に割り当てると差し替えになります。'),
-      link('バラ画像を追加・差し替えする', routes.loose(work), 'button')),
     actions(link('登録画像を調整・確認する', routes.review(work)), link('作品セットに戻る', routes.work(work)))];
 }
 
@@ -137,8 +138,10 @@ function importActions(work, result) {
     link('画像制作に戻る', routes.production(work)));
 }
 
-export function sheetView(work, commands, runtime, index = null) {
-  let plan = batchFor(work);
+export function sheetView(work, commands, runtime, index = null, historyKey = null) {
+  let plan = historyKey === null ? batchFor(work) : findSavedBatch(work, historyKey);
+  if (!plan) return [title('シート画像を取り込む'), note('このバッチが見つかりません。画像制作画面で対象を確認してください。'),
+    importActions(work)];
   const pending = sheet => sheet.numbers.filter(number => !commands.getWork(work.id).designs.find(item => item.number === number)?.imageId);
   const pendingNumbers = new Set(work.designs.filter(item => !item.imageId).map(item => item.number));
   const replacing = plan.numbers.length > 0 && plan.numbers.every(number => !pendingNumbers.has(number));
@@ -169,7 +172,7 @@ export function sheetView(work, commands, runtime, index = null) {
       validLayout(cols, rows);
       batch = { ...batch, cols, rows };
       plan = { ...plan, sheets: plan.sheets.map((sheet, i) => i === selected ? batch : sheet) };
-      commands.saveBatch(work.id, plan);
+      if (historyKey === null) commands.saveBatch(work.id, plan);
       result.textContent = '配置を ' + cols + '列×' + rows + '行 に変更しました。';
       if (selectedFile) void inspect();
     } catch (error) { message(box, error); }
@@ -231,11 +234,11 @@ export function sheetView(work, commands, runtime, index = null) {
           field.disabled = true;
           for (const control of layout.querySelectorAll('input')) control.disabled = true;
           try {
-            await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', plan);
+            await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', historyKey === null ? plan : undefined);
             confirmArea.replaceChildren();
             result.textContent = assignments.length + '件を登録しました。' + (warned().length ? '警告 — ' + warned().join('、') : '');
             const following = plan.sheets.findIndex((sheet, i) => i > selected && (replacing || pending(sheet).length));
-            next.replaceChildren(el('div', {}, following < 0 ? null : link(sheetLabel(plan.sheets[following], following) + 'の取り込みへ進む', routes.sheet(work, following), primary),
+            next.replaceChildren(el('div', {}, following < 0 ? null : link(sheetLabel(plan.sheets[following], following) + 'の取り込みへ進む', routes.sheet(work, following, historyKey), primary),
               note('未登録の対象 — ' + (plan.sheets.flatMap(pending).join('、') || 'なし')), importActions(work, true)));
           } catch (error) { message(box, error); }
           finally {
