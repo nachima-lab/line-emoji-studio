@@ -5,7 +5,7 @@ import { textPreview } from './text-preview.mjs';
 import { fetchTextFonts, installTextFonts } from './text-fonts.mjs';
 import { textEditor } from './text-editor.mjs';
 import { letteringHint, letteringLabel } from './lettering-view.mjs';
-import { letteringMark, specs } from './model.mjs';
+import { letteringMark, specs, transparencyModeFor } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
@@ -347,6 +347,8 @@ export function imageEditor(series, work, item, commands, runtime) {
     } else change({ threshold: value });
   } });
   threshold.value = settingsFor(item).threshold;
+  const transparencyMode = transparencyModeFor(work);
+  const keyed = transparencyMode === 'color-key' && work.backgroundColor;
   const transparent = el('input', { type: 'checkbox', onchange: event => change({ transparent: event.target.checked }) });
   transparent.checked = settingsFor(item).transparent;
   const reviewResult = el('div');
@@ -493,11 +495,13 @@ export function imageEditor(series, work, item, commands, runtime) {
     card(cropControls), el('details', {}, el('summary', {}, '詳しい数値を見る'), numbers),
     actions(recrop ? button('元のシートから切り出し直す', recrop.open) : null,
       eraser ? button('不要な映り込みを消す', eraser.open) : null),
-    el('details', {}, el('summary', {}, work.backgroundColor ? '指定背景色の透過設定' : '白背景の透過設定'), note(work.backgroundColor
+    el('details', {}, el('summary', {}, keyed ? '指定背景色の透過設定' : '白背景の透過設定'), note(keyed
       ? work.backgroundColor.name + 'に近い色を消します。しきい値を下げると対象の色の範囲が広がります。'
-      : '縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
-      labeled(work.backgroundColor ? '指定背景色を透過する' : '白背景を透過する', transparent),
-      labeled(work.backgroundColor ? '透過のしきい値（128〜255）' : '白を消すしきい値（128〜255）', threshold),
+      : transparencyMode === 'edge-white'
+        ? '端からつながる白だけを消し、濃い輪郭の内側の白は残します。'
+        : '縁とつながった白を消します。低いしきい値ほど白に近くない部分も消えます。'),
+      labeled(keyed ? '指定背景色を透過する' : '白背景を透過する', transparent),
+      labeled(keyed ? '透過のしきい値（128〜255）' : '白を消すしきい値（128〜255）', threshold),
       note('この作品で最後に設定した値は、次に取り込む画像の初期値になります。推定値はボタンを押したときだけ使います。'), suggestion,
       button('透過を初期値でやり直す', () => {
         transparent.checked = true;

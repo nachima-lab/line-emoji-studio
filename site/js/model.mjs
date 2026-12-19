@@ -77,3 +77,11 @@ export function createImage(seriesId, { workId = null, role = 'original', origin
     submissionPng: null, replacementAdjustment: 'reset', review: 'pending'
   };
 }
+
+export const transparencyModes = {
+  legacy: '従来の白抜き',
+  'edge-white': '端からつながる白だけ抜く',
+  'color-key': '指定した背景色を抜く'
+};
+
+export const transparencyModeFor = work => work.transparencyMode ?? (work.backgroundColor ? 'color-key' : 'legacy');

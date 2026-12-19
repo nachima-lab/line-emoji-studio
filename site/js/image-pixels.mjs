@@ -59,9 +59,9 @@ function removeKeyFringe(data, width, height, hex, threshold) {
 
 // Recover a foreground color from a nearby inward sample. A candidate must
 // explain the edge pixel as a mixture of that sample and the key color.
-// Read from a fixed snapshot and keep alpha intact so the correction cannot
-// propagate inward or change the contour.
-function unmixDarkFringe(data, width, height, hex, strength) {
+// Read from a fixed snapshot so the correction cannot propagate inward.
+// Only white-edge mode recovers coverage from the white composite.
+function unmixDarkFringe(data, width, height, hex, strength, recoverAlpha = false) {
   const source = new Uint8ClampedArray(data);
   const key = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
   const amount = Math.min(100, strength) / 100;
@@ -73,6 +73,7 @@ function unmixDarkFringe(data, width, height, hex, strength) {
     if (!source[p + 3] || (source[p] === 255 && source[p + 1] === 255 && source[p + 2] === 255)) continue;
     let best;
     let bestError = tolerance;
+    let bestOpacity = 1;
     for (const [dx, dy] of directions) {
       const ox = x - dx, oy = y - dy;
       if (ox < 0 || ox >= width || oy < 0 || oy >= height) continue;
@@ -89,6 +90,8 @@ function unmixDarkFringe(data, width, height, hex, strength) {
           dot += (source[p + c] - key[c]) * vector;
           length += vector * vector;
         }
+        // In white-edge mode use a genuinely dark inward sample, not a highlight.
+        if (recoverAlpha && length < 90 * 90) continue;
         const opacity = dot / length;
         if (!(opacity > 0 && opacity < .98)) continue;
         let error = 0;
@@ -99,15 +102,17 @@ function unmixDarkFringe(data, width, height, hex, strength) {
         if (error < bestError) {
           bestError = error;
           best = inside;
+          bestOpacity = opacity;
         }
       }
     }
     if (best === undefined) continue;
     for (let c = 0; c < 3; c++) data[p + c] += (source[best + c] - source[p + c]) * amount;
+    if (recoverAlpha) data[p + 3] = source[p + 3] * bestOpacity;
   }
 }
 
-export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor, backgroundFringeStrength = 0 } = {}) {
+export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor, backgroundFringeStrength = 0, transparencyMode } = {}) {
   if (backgroundColor) {
     if (transparent) {
       removeKeyFringe(data, width, height, backgroundColor, threshold);
@@ -116,6 +121,9 @@ export function foreground(data, width, height, { transparent = true, threshold 
     return alphaBounds(data, width, height, 16);
   }
   if (transparent) {
+    const edgeWhite = transparencyMode === 'edge-white';
+    // Keep even light antialiasing outside the flood; it is recovered afterward.
+    const floodThreshold = edgeWhite ? Math.max(250, threshold) : threshold;
     const visited = new Uint8Array(width * height);
     const queue = new Int32Array(visited.length);
     let head = 0;
@@ -124,7 +132,7 @@ export function foreground(data, width, height, { transparent = true, threshold 
       if (visited[index]) return;
       visited[index] = 1;
       const p = index * 4;
-      if (data[p + 3] === 0 || Math.min(data[p], data[p + 1], data[p + 2]) >= threshold) {
+      if (data[p + 3] === 0 || Math.min(data[p], data[p + 1], data[p + 2]) >= floodThreshold) {
         data[p + 3] = 0;
         queue[tail++] = index;
       }
@@ -139,6 +147,7 @@ export function foreground(data, width, height, { transparent = true, threshold 
       if (index >= width) visit(index - width);
       if (index < visited.length - width) visit(index + width);
     }
+    if (edgeWhite) unmixDarkFringe(data, width, height, '#FFFFFF', 100, true);
   }
   return alphaBounds(data, width, height, 16, transparent ? 256 : threshold);
 }

@@ -1,5 +1,5 @@
 import { maxBackgroundFringeStrength } from './image-pixels.mjs';
-import { letteringMark } from './model.mjs';
+import { letteringMark, transparencyModeFor } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
 import { renderSettings, batchCounts, batchFor, pastBatches, batchKey, findSavedBatch, firstImportSheet, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
@@ -132,7 +132,7 @@ async function sourceFile(file) {
 }
 
 function fringeControl(work, commands, box, refresh) {
-  if (!work.backgroundColor) return null;
+  if (transparencyModeFor(work) !== 'color-key' || !work.backgroundColor) return null;
   const slider = el('input', { type: 'range', min: '0', max: String(maxBackgroundFringeStrength), step: '1' });
   slider.value = work.backgroundFringeStrength ?? 0;
   const value = el('output', {}, slider.value === '0' ? '標準' : slider.value + '%');

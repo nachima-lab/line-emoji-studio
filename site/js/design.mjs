@@ -1,5 +1,5 @@
 import { recommendations } from './recommendations.mjs';
-import { createSeries, createWork, textModes, designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
+import { transparencyModes, transparencyModeFor, createSeries, createWork, textModes, designFields, seriesFields, protagonists, referenceModes, referenceRoles, workReferenceRoles, now, requireValue } from './model.mjs';
 
 export const designLabels = {
   phrase: '文言', motif: 'モチーフ', usageScene: '使用場面', composition: '構図',
@@ -71,6 +71,18 @@ function readBackgroundColor(value) {
   return { name: value.name.trim(), hex: value.hex.toUpperCase() };
 }
 
+function readTransparencyMode(set, work) {
+  if (Object.hasOwn(set, 'transparencyMode')) {
+    requireValue(typeof set.transparencyMode === 'string' && Object.hasOwn(transparencyModes, set.transparencyMode),
+      '透過方式は legacy、edge-white、color-key のいずれかを指定してください。');
+  }
+  const backgroundColor = set.backgroundColor ?? work.backgroundColor;
+  const transparencyMode = set.transparencyMode ?? work.transparencyMode;
+  requireValue(transparencyModeFor({ backgroundColor, transparencyMode }) !== 'color-key' || backgroundColor,
+    '背景色方式には set.backgroundColor（色名とカラーコード）が必要です。');
+  return Object.hasOwn(set, 'transparencyMode') ? { transparencyMode } : {};
+}
+
 export function parseDesign(text, work) {
   const data = parse(text);
   requireValue(record(data), 'トップレベルに series、set、emojis を持つJSONを貼り付けてください。');
@@ -86,6 +98,7 @@ export function parseDesign(text, work) {
   const suggested = recommendations(data.set.textRecommendations);
   if (suggested) set.textRecommendations = suggested;
   if (Object.hasOwn(data.set, 'backgroundColor')) set.backgroundColor = readBackgroundColor(data.set.backgroundColor);
+  Object.assign(set, readTransparencyMode({ ...set, ...referenceFields(data.set, ['transparencyMode']) }, work));
   requireValue(Array.isArray(data.emojis) && data.emojis.length, 'emojis に更新する番号の配列を入れてください。');
   const existing = new Set(work.designs.map(item => item.number));
   const seen = new Set();
@@ -160,8 +173,9 @@ function parsePartialDesign(data, work) {
       readReferenceFields(values, seriesReferenceKeys, 'series'));
   }
   if (Object.hasOwn(data, 'set')) {
-    const values = partialObject(data.set, ['name', 'count', ...workReferenceKeys, 'textRecommendations', 'backgroundColor'], '作品セット');
+    const values = partialObject(data.set, ['name', 'count', ...workReferenceKeys, 'textRecommendations', 'backgroundColor', 'transparencyMode'], '作品セット');
     if (Object.hasOwn(values, 'backgroundColor')) set.backgroundColor = readBackgroundColor(values.backgroundColor);
+    Object.assign(set, readTransparencyMode({ ...set, ...referenceFields(values, ['transparencyMode']) }, work));
     if (Object.hasOwn(values, 'count')) {
       requireValue(Number.isInteger(values.count), 'set.count は整数で入力してください。');
       requireValue(values.count === work.count, '個数が一致しません。現在の作品は ' + work.count + ' 個、JSONは ' + values.count + ' 個です。');
@@ -213,6 +227,7 @@ export function designDocument(series, work, selected = null) {
   return {
     series: { ...fields(series.settings, series.settings.name ? seriesKeys : unnamedSeriesKeys), ...referenceFields(series, seriesReferenceKeys) },
     set: { name: work.name, count: work.count, ...referenceFields(work, workReferenceKeys),
+      ...referenceFields(work, ['transparencyMode']),
       ...(work.backgroundColor ? { backgroundColor: work.backgroundColor } : {}),
       ...(work.textRecommendations ? { textRecommendations: work.textRecommendations } : {}) },
     emojis: work.designs.filter(item => !selected || selected.has(item.number))
@@ -258,7 +273,7 @@ export function previewDesign(text, series, work, { offerShared = false, allowPa
       ...differences(series.settings, referenceFields(incoming.series, seriesKeys)),
       ...differences(series, referenceFields(incoming.series, seriesReferenceKeys))
     ],
-    setChanges: differences({ ...referenceDefaults, ...work }, { ...referenceFields(incoming.set, ['name', ...workReferenceKeys]),
+    setChanges: differences({ ...referenceDefaults, ...work }, { ...referenceFields(incoming.set, ['name', ...workReferenceKeys, 'transparencyMode']),
       ...(incoming.set.backgroundColor && JSON.stringify(incoming.set.backgroundColor) !== JSON.stringify(work.backgroundColor)
         ? { backgroundColor: incoming.set.backgroundColor } : {}),
       ...(incoming.set.textRecommendations && JSON.stringify(incoming.set.textRecommendations) !== JSON.stringify(work.textRecommendations)

@@ -475,3 +475,32 @@ test('作品設定からレンダーへ強さを渡し、背景色未設定の�
   const restored = await inspectBackup(JSZip, backup);
   assert.equal(restored.work.backgroundFringeStrength, 195);
 });
+
+test('端からの白抜きは濃い輪郭を越えず、外側のアンチエイリアスから白を除く', () => {
+  const width = 9, height = 9;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  const dark = [67, 34, 19];
+  const pixel = (x, y) => (y * width + x) * 4;
+  const set = (x, y, rgb, alpha = 255) => data.set([...rgb, alpha], pixel(x, y));
+  const get = (x, y) => [...data.slice(pixel(x, y), pixel(x, y) + 4)];
+  for (let y = 2; y <= 6; y++) for (let x = 2; x <= 6; x++) {
+    if (x === 2 || x === 6 || y === 2 || y === 6) set(x, y, dark);
+  }
+  // Light contour coverage that previously passed the low white threshold.
+  const edge = dark.map(c => Math.round(255 * .5 + c * .5));
+  set(1, 4, edge);
+  set(4, 7, edge);
+  set(3, 2, [245, 244, 243]);
+  const colors = [[140, 140, 140], [255, 255, 255], [250, 105, 170], [250, 220, 20], [100, 205, 235]];
+  const interior = [[3, 3], [4, 3], [5, 3], [3, 5], [5, 5]];
+  interior.forEach(([x, y], i) => set(x, y, colors[i]));
+  foreground(data, width, height, { transparencyMode: 'edge-white', threshold: 128 });
+  assert.equal(get(0, 0)[3], 0);
+  for (const [x, y] of [[1, 4], [4, 7]]) {
+    assert.deepEqual(get(x, y).slice(0, 3), dark);
+    assert.ok(Math.abs(get(x, y)[3] - 128) < 2);
+  }
+  assert.deepEqual(get(2, 4), [...dark, 255]);
+  assert.deepEqual(get(4, 5), [255, 255, 255, 255]);
+  interior.forEach(([x, y], i) => assert.deepEqual(get(x, y), [...colors[i], 255]));
+});

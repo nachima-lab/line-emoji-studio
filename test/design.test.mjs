@@ -345,3 +345,21 @@ test('作品の背景色は全体・部分JSONで設定でき、省略時は保�
   assert.equal(change({ emojis: [{ number: '001', phrase: '更新' }] }).work.backgroundColor, full.work.backgroundColor);
   assert.throws(() => change({ set: { backgroundColor: { name: '青', hex: 'blue' } } }), /#RRGGBB/);
 });
+
+test('透過方式は全体・部分JSONで指定でき、旧背景色の既定と生成指示を保つ', async () => {
+  const { imagePrompt, renderSettings } = await import('../site/js/production.mjs');
+  const { series, work } = fixture();
+  const data = JSON.parse(await input());
+  data.set.transparencyMode = 'edge-white';
+  const full = applyDesign(previewDesign(JSON.stringify(data), series, work), new Set());
+  assert.equal(designDocument(full.series, full.work).set.transparencyMode, 'edge-white');
+  const update = set => applyDesign(previewDesign(JSON.stringify({ set }), full.series, full.work, { allowPartial: true }), new Set()).work;
+  assert.deepEqual(renderSettings(full.work, {}), { transparencyMode: 'edge-white' });
+  assert.match(imagePrompt(series, full.work, ['001'], { cols: 1, rows: 1 }), /背景は白で全面を均一に塗ってください/);
+  assert.deepEqual(renderSettings(update({ transparencyMode: 'legacy' }), {}), {});
+  const backgroundColor = { name: 'マゼンタ', hex: '#FF00FF' };
+  assert.deepEqual(renderSettings({ ...work, backgroundColor }, {}), { backgroundColor: '#FF00FF' });
+  assert.deepEqual(renderSettings(update({ transparencyMode: 'color-key', backgroundColor }), {}), { backgroundColor: '#FF00FF' });
+  assert.throws(() => update({ transparencyMode: 'color-key' }), /背景色方式には/);
+  assert.throws(() => update({ transparencyMode: 'unknown' }), /透過方式/);
+});

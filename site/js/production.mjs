@@ -1,5 +1,5 @@
 import { hasMultipleCharacters } from './cast.mjs';
-import { createImage, designFields, now, protagonists, effectiveReference, letteringMark, requireValue, seriesFields } from './model.mjs';
+import { transparencyModeFor, createImage, designFields, now, protagonists, effectiveReference, letteringMark, requireValue, seriesFields } from './model.mjs';
 import { designLabels } from './design.mjs';
 
 export const reviewLabels = { pending: '未確認', ok: 'OK', fix: '要修正' };
@@ -12,7 +12,9 @@ export const importFrame = work => ({ ...defaultFrame, threshold: work.lastWhite
 export const settingsFor = item => ({ ...defaultFrame, ...item.imageProduction?.settings });
 
 export function renderSettings(work, settings) {
-  return work.backgroundColor ? { ...settings, backgroundColor: work.backgroundColor.hex,
+  const mode = transparencyModeFor(work);
+  if (mode === 'edge-white') return { ...settings, transparencyMode: mode };
+  return mode === 'color-key' && work.backgroundColor ? { ...settings, backgroundColor: work.backgroundColor.hex,
     ...(work.backgroundFringeStrength > 0 ? { backgroundFringeStrength: work.backgroundFringeStrength } : {}) } : settings;
 }
 
@@ -143,14 +145,18 @@ export function imagePrompt(series, work, numbers, layout, corrections = false) 
   const reference = referenceMode === 'none' ? '参照画像は使用しません。'
     : '指定の参照画像（' + ({ series: 'シリーズ共通', work: 'セット専用', both: 'シリーズ共通とセット専用' }[referenceMode] ?? '共通') +
       '）を別途添付します。' + (fixedCharacter ? 'キャラクターの特徴を固定してください。' : '画風をそろえてください。');
+  const mode = transparencyModeFor(work);
+  const keyed = mode === 'color-key' && work.backgroundColor;
+  const edgeWhite = mode === 'edge-white';
   const header = [corrections ? '次の番号の画像を作り直してください。' : 'LINE用の画像を生成してください。',
     layout.cols + '列×' + layout.rows + '行。左上から右へ、次の行へ進み、指定番号の順に配置してください。',
-    (work.backgroundColor ? '背景は' + work.backgroundColor.name + '（' + work.backgroundColor.hex
+    (keyed ? '背景は' + work.backgroundColor.name + '（' + work.backgroundColor.hex
       + '）で全面を均一に塗ってください。この色は絵柄には使わず、白い縁や白い部分は白で描いてください。'
+      : edgeWhite ? '背景は白で全面を均一に塗ってください。濃い輪郭線は途切れさせず、輪郭内の白はそのまま描いてください。'
       : '背景は全面同じ色（白または透明）にしてください。') + '各セルに余白を取り、絵同士がくっつかないようにしてください。シートの外周にも余白を取り、四隅の絵を端に寄せないでください。番号ラベル・グリッド線を描かず、余るセルは背景だけにしてください。8〜16個ずつのシートが作りやすいです。',
     work.type === 'emoji' ? '絵文字は余白なし寄りで、セルの画像いっぱいに描いてください。' : 'スタンプは周囲に約10pxの余白を空けてください。',
     '主役 — ' + (protagonists[protagonist.value] ?? '各番号の設計に従う'), 'キャラクター基本設計 — ' + (series.characterDesign?.text || '未設定'), reference,
-    ...Object.entries(seriesFields).filter(([key]) => (key !== 'name' || series.settings.name) && (key !== 'background' || !work.backgroundColor))
+    ...Object.entries(seriesFields).filter(([key]) => (key !== 'name' || series.settings.name) && (key !== 'background' || (!keyed && !edgeWhite)))
       .map(([key, label]) => label + ' — ' + (series.settings[key] || '未設定'))];
   if (multiple) header.push('各セルは別人として描いてください。同一人物の髪型・服装違いにしないでください。顔の輪郭、目鼻の配置、眉の形、口の大きさをセルごとに大きく変えてください。参照画像は質感・色・線・印刷感の基準であり、人物の同一性は引き継がないでください。');
   if (referenceMode !== 'none') {

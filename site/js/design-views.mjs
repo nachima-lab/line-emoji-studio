@@ -1,12 +1,13 @@
 import { textSides } from './recommendations.mjs';
-import { seriesFields, designFields, uuid, textModes, letteringMark } from './model.mjs';
+import { transparencyModes, seriesFields, designFields, uuid, textModes, letteringMark } from './model.mjs';
 import { designLabels, designDocument, differences, defaultImportSelection, parseSeriesPaste, hasDesign, referenceLabels, referenceValues } from './design.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, formFields, copyText } from './ui.mjs';
 
 const format = value => typeof value === 'boolean' ? (value ? 'オン' : 'オフ') : value || '（未入力）';
 function changeItem(change, labels, values) {
-  const display = value => change.key === 'backgroundColor' && value ? value.name + '（' + value.hex + '）'
+  const display = value => change.key === 'transparencyMode' && value ? transparencyModes[value]
+    : change.key === 'backgroundColor' && value ? value.name + '（' + value.hex + '）'
     : change.key === 'textRecommendations' && value
     ? [value.font, value.direction && (value.direction === 'vertical' ? '縦書き' : '横書き'),
       value.side && '配置 ' + textSides[value.side], ...value.textColors.map(c => '文字色 ' + c.name + ' ' + c.hex),
@@ -203,7 +204,7 @@ export function importView(work, commands, targetNumber) {
       const showChanges = (changes, group, labels, values) => plan.partial
         ? el('ul', { class: 'stack' }, changes.map(change => changeItem(change, labels, values)))
         : choices(changes, group, labels, keeps, values);
-      const setLabels = { name: '作品セット名', textRecommendations: '文字入れのおすすめ', backgroundColor: '画像生成用の背景色', ...referenceLabels };
+      const setLabels = { name: '作品セット名', textRecommendations: '文字入れのおすすめ', backgroundColor: '画像生成用の背景色', transparencyMode: '透過方式', ...referenceLabels };
       const seriesLabels = { ...seriesFields, ...referenceLabels };
       const partialSummary = [
         ...plan.seriesChanges.map(change => 'シリーズ共通の「' + seriesLabels[change.key] + '」'),

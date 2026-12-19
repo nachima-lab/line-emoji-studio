@@ -54,7 +54,8 @@ export async function processImage({ blob, type, settings, layout, accessory, fr
     const context = sample.getContext('2d', { willReadFrequently: true });
     context.drawImage(image, 0, 0, sample.width, sample.height);
     const crops = sheetCrops(context.getImageData(0, 0, sample.width, sample.height).data,
-      sample.width, sample.height, cols, rows, image.width, image.height, settings.threshold, settings.backgroundColor);
+      sample.width, sample.height, cols, rows, image.width, image.height, settings.transparencyMode === 'edge-white' ? Math.max(250, settings.threshold) : settings.threshold,
+      settings.backgroundColor);
     sample.width = sample.height = 1;
     const cells = [];
     for (let i = 0; i < cols * rows; i++) {
@@ -87,7 +88,7 @@ async function renderCell(image, type, settings, accessory, interactive = false,
   const context = source.getContext('2d', { willReadFrequently: true });
   context.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, sw, sh);
   const pixels = context.getImageData(0, 0, sw, sh);
-  const suggestedThreshold = settings.backgroundColor ? null : suggestedWhiteThreshold(pixels.data, sw, sh);
+  const suggestedThreshold = settings.backgroundColor || settings.transparencyMode === 'edge-white' ? null : suggestedWhiteThreshold(pixels.data, sw, sh);
   const originalScan = scanOutput(pixels.data, sw, sh);
   let bounds = foreground(pixels.data, sw, sh, settings);
   if (settings.strokes?.length) {

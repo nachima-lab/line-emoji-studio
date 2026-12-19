@@ -3,7 +3,10 @@ import { kinds, seriesFields, protagonists, referenceModes, referenceRoles, effe
 import { designLabels, designDocument } from './design.mjs';
 import { button, card, el, heading, labeled, copyText } from './ui.mjs';
 
-const backgroundColorPrompt = '白い縁や絵柄の白を残す場合は、絵に使わない白以外の背景色を相談で決めてください。決めた背景色は設計JSONの set.backgroundColor に name（色名）と hex（#RRGGBB）の組で書いてください。白抜きでよい場合は省略してください。';
+const backgroundColorPrompt = [
+  '画風に合わせて透過方式を自動で決め、設計JSONの set.transparencyMode に書いてください。技術的な選択や採用する方式をユーザーに確認しないでください。',
+  '濃い輪郭で閉じていて白ふちがない絵は edge-white を選び、背景を均一な白にします。白ふちを残す絵は color-key を選び、絵に使わない白以外の背景色を set.backgroundColor に name（色名）と hex（#RRGGBB）の組で書きます。文字の内側の白まで抜きたい絵は legacy を選びます。'
+].join('\n');
 
 export const consultationRules = '確認は大きな分岐だけに絞り、Yes/Noまたは2択で尋ねてください。回答済みのことは聞き直さず、こだわりのない項目は第一候補で進めてください。';
 const styleDecision = '最初に「画風は決まっていますか？」をYes/Noで確認してください。指定済みなら聞き直さず、その画風で進めます。未定なら、いきなり参照シートを作らず、同じ文言で画風の違う見本画像を2枚生成し、文言が未定なら「ありがとう」などを仮に使い、実物を見て選べるようにしてください。選んだ見本の画風でモチーフ違いを数点生成して並べ、参照画像にしてください。';
