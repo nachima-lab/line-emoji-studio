@@ -130,6 +130,26 @@ async function sourceFile(file) {
   catch { throw new Error(file.name + ' — ファイルを読み込めませんでした。選び直してください。'); }
 }
 
+function fringeControl(work, commands, box, refresh) {
+  if (!work.backgroundColor) return null;
+  const slider = el('input', { type: 'range', min: '0', max: '100', step: '1' });
+  slider.value = work.backgroundFringeStrength ?? 0;
+  const value = el('output', {}, slider.value === '0' ? '標準' : slider.value + '%');
+  slider.addEventListener('input', () => {
+    try {
+      commands.saveBackgroundFringeStrength(work.id, slider.valueAsNumber);
+      message(box);
+      refresh();
+    } catch (error) {
+      slider.value = commands.getWork(work.id).backgroundFringeStrength ?? 0;
+      message(box, error);
+    }
+    value.textContent = slider.value === '0' ? '標準' : slider.value + '%';
+  });
+  return el('div', {}, labeled('背景色の取り方', slider), value,
+    note('色残りが見えるときだけ右へ動かしてください。強さはこの作品に保存されます。'));
+}
+
 function importActions(work, result) {
   return actions(link('登録画像を調整・確認する', routes.review(work), result ? primary : 'button'),
     link('画像制作に戻る', routes.production(work)));
@@ -155,6 +175,8 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
   let generation = 0;
   let registering = false;
   let selectedFile;
+  const fringe = fringeControl(work, commands, box, () => { if (selectedFile) void inspect(); });
+  const fringeSlider = fringe?.querySelector('input');
   function clear() {
     generation++;
     runtime.cancel();
@@ -230,6 +252,7 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
           registering = true;
           event.currentTarget.disabled = true;
           field.disabled = true;
+          if (fringeSlider) fringeSlider.disabled = true;
           if (cancel) cancel.disabled = true;
           for (const control of layout.querySelectorAll('input')) control.disabled = true;
           try {
@@ -246,6 +269,7 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
             const control = confirmArea.querySelector('button');
             if (control) control.disabled = false;
             field.disabled = false;
+            if (fringeSlider) fringeSlider.disabled = false;
             if (cancel) cancel.disabled = false;
             for (const input of layout.querySelectorAll('input')) input.disabled = false;
           }
@@ -260,7 +284,7 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
   return [onCancel ? heading('生成したシートを取り込む')
     : title(replacing ? 'シート画像で差し替え取り込む' : 'シート画像を分割して取り込む'),
     card(batch.numbers.length ? heading(sheetLabel(batch, selected)) : null, note('生成指示と同じ配置で左上から番号順に分けます。絵の間の余白を探し、見つからない境界は等分します。'),
-      note('割り当てる番号 — ' + (batch.numbers.join('、') || '対象なし')), layout, labeled('シート画像を選ぶ', field),
+      note('割り当てる番号 — ' + (batch.numbers.join('、') || '対象なし')), layout, labeled('シート画像を選ぶ', field), fringe,
       button('分割プレビューを確認する', inspect), result, box),
     preview, confirmArea, cancel, next];
 }
@@ -275,7 +299,10 @@ export function looseView(work, commands, runtime, fromLettering = false) {
   let registering = false;
   const keep = el('input', { type: 'checkbox', onchange: () => { if (field.files.length) void inspect(); } });
   keep.checked = fromLettering;
-  field.addEventListener('change', inspect);
+  const numbersByFile = new Map();
+  const fringe = fringeControl(work, commands, box, () => { if (field.files.length) void inspect(); });
+  const fringeSlider = fringe?.querySelector('input');
+  field.addEventListener('change', () => { numbersByFile.clear(); void inspect(); });
   async function inspect() {
     if (registering) { message(box, new Error('画像の登録が完了してから再試行してください。')); return; }
     const token = ++generation;
@@ -290,7 +317,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
     const entries = [];
     const keepLayout = keep.checked;
     const latestWork = commands.getWork(work.id);
-      const defaults = renderSettings(latestWork, importFrame(latestWork));
+    const defaults = renderSettings(latestWork, importFrame(latestWork));
     for (const [i, file] of files.entries()) {
       try {
         result.textContent = i + 1 + '/' + files.length + '枚目を確認中 — ' + file.name;
@@ -299,7 +326,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
         const processed = await runtime.run({ blob: source.blob, type: work.type, settings: defaults, keepLayout });
         if (token !== generation || !preview.isConnected) return;
         sources.push({ ...source, width: processed.width, height: processed.height });
-        entries.push({ source: sources.length - 1, name: file.name, number: numberFromFile(file.name, work), processed });
+        entries.push({ source: sources.length - 1, name: file.name, file, number: numbersByFile.get(file) ?? numberFromFile(file.name, work), processed });
       } catch (error) {
         if (token !== generation || !preview.isConnected) return;
         entries.push({ name: file.name, error: error.message });
@@ -326,6 +353,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
       const control = event.currentTarget;
       control.disabled = true;
       field.disabled = keep.disabled = true;
+      if (fringeSlider) fringeSlider.disabled = true;
       message(box);
       try {
         await commands.registerImages(work.id, sources, assignments.map(entry =>
@@ -335,7 +363,12 @@ export function looseView(work, commands, runtime, fromLettering = false) {
         field.value = '';
         next.replaceChildren(importActions(work, true));
       } catch (error) { message(box, error); }
-      finally { registering = false; field.disabled = keep.disabled = false; if (control.isConnected) refresh(); }
+      finally {
+        registering = false;
+        field.disabled = keep.disabled = false;
+        if (fringeSlider) fringeSlider.disabled = false;
+        if (control.isConnected) refresh();
+      }
     }, 'primary');
     for (const entry of entries) {
       if (entry.error) {
@@ -346,7 +379,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
         [item.number, item.number + letteringMark(item) + ' ' + (item.phrase || '') + (item.complete ? '' : '（設計未完成）')])) };
       const number = select(entry.name + ' の割り当て番号', 'number', options, entry.number);
       entry.label = note('');
-      number.addEventListener('change', event => { entry.number = event.target.value; refresh(); });
+      number.addEventListener('change', event => { entry.number = event.target.value; numbersByFile.set(entry.file, entry.number); refresh(); });
       preview.append(card(heading(entry.name), el('img', { class: 'image-checker image-thumb', src: runtime.url(entry.processed.png), alt: entry.name }),
         number, entry.label, ...entry.processed.result.warnings.map(text => el('p', { class: 'error' }, text))));
     }
@@ -359,5 +392,5 @@ export function looseView(work, commands, runtime, fromLettering = false) {
     note('001.png、01.png、1.png のような名前は番号を自動で割り当てます。別の名前は登録前に番号を選べます。'),
     note('未登録の番号には追加します。登録済みの番号を選ぶと、元の画像を差し替えて確認状態を未確認に戻します。'),
     labeled('文字入れ済み画像の配置を維持する（提出サイズまたは4倍）', keep),
-    labeled('バラ画像を選ぶ（複数可）', field), button('選んだ画像のチェックをやり直す', inspect), note('チェックに失敗したときや、表示が古いときに押してください。'), result, box), preview, next];
+    labeled('バラ画像を選ぶ（複数可）', field), fringe, button('選んだ画像のチェックをやり直す', inspect), note('チェックに失敗したときや、表示が古いときに押してください。'), result, box), preview, next];
 }

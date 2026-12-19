@@ -459,6 +459,11 @@ async function start() {
       if (JSON.stringify(work.imageBatch) === JSON.stringify(imageBatch)) return;
       stage('works', { ...work, imageBatch, updatedAt: now() });
     },
+    saveBackgroundFringeStrength(id, value) {
+      const work = tables.works.get(id);
+      requireValue(Number.isInteger(value) && value >= 0 && value <= 100, '背景色の取り方は0〜100で指定してください。');
+      if (value !== (work.backgroundFringeStrength ?? 0)) stage('works', { ...work, backgroundFringeStrength: value });
+    },
     saveReviewBackground(id, background) {
       const work = tables.works.get(id);
       stage('works', { ...work, reviewBackground: background });

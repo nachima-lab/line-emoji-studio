@@ -56,9 +56,59 @@ function removeKeyFringe(data, width, height, hex, threshold) {
   }
 }
 
-export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor } = {}) {
+// Recover a foreground color from a nearby inward sample. A candidate must
+// explain the edge pixel as a mixture of that sample and the key color.
+// Read from a fixed snapshot so the correction cannot propagate inward.
+function unmixDarkFringe(data, width, height, hex, strength) {
+  const source = new Uint8ClampedArray(data);
+  const key = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
+  const amount = Math.min(100, strength) / 100;
+  const tolerance = 4 + 14 * amount;
+  const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    const p = (y * width + x) * 4;
+    if (!source[p + 3] || (source[p] === 255 && source[p + 1] === 255 && source[p + 2] === 255)) continue;
+    let best;
+    let bestError = tolerance;
+    for (const [dx, dy] of directions) {
+      const outside = ((y - dy) * width + x - dx) * 4;
+      if (source[outside + 3] > 16) continue;
+      for (let distance = 1; distance <= 3; distance++) {
+        const sx = x + dx * distance, sy = y + dy * distance;
+        if (sx < 0 || sx >= width || sy < 0 || sy >= height) break;
+        const inside = (sy * width + sx) * 4;
+        if (source[inside + 3] < 240) break;
+        let dot = 0, length = 0;
+        for (let c = 0; c < 3; c++) {
+          const vector = source[inside + c] - key[c];
+          dot += (source[p + c] - key[c]) * vector;
+          length += vector * vector;
+        }
+        const opacity = dot / length;
+        if (!(opacity > 0 && opacity < .98)) continue;
+        let error = 0;
+        for (let c = 0; c < 3; c++) {
+          const mixed = key[c] + opacity * (source[inside + c] - key[c]);
+          error = Math.max(error, Math.abs(source[p + c] - mixed));
+        }
+        if (error < bestError) {
+          bestError = error;
+          best = { inside, opacity };
+        }
+      }
+    }
+    if (!best) continue;
+    for (let c = 0; c < 3; c++) data[p + c] += (source[best.inside + c] - source[p + c]) * amount;
+    data[p + 3] = source[p + 3] * (1 - amount * (1 - best.opacity));
+  }
+}
+
+export function foreground(data, width, height, { transparent = true, threshold = 242, backgroundColor, backgroundFringeStrength = 0 } = {}) {
   if (backgroundColor) {
-    if (transparent) removeKeyFringe(data, width, height, backgroundColor, threshold);
+    if (transparent) {
+      removeKeyFringe(data, width, height, backgroundColor, threshold);
+      if (backgroundFringeStrength > 0) unmixDarkFringe(data, width, height, backgroundColor, backgroundFringeStrength);
+    }
     return alphaBounds(data, width, height, 16);
   }
   if (transparent) {

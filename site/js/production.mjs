@@ -12,7 +12,8 @@ export const importFrame = work => ({ ...defaultFrame, threshold: work.lastWhite
 export const settingsFor = item => ({ ...defaultFrame, ...item.imageProduction?.settings });
 
 export function renderSettings(work, settings) {
-  return work.backgroundColor ? { ...settings, backgroundColor: work.backgroundColor.hex } : settings;
+  return work.backgroundColor ? { ...settings, backgroundColor: work.backgroundColor.hex,
+    ...(work.backgroundFringeStrength > 0 ? { backgroundFringeStrength: work.backgroundFringeStrength } : {}) } : settings;
 }
 
 export const batchCounts = [4, 8, 12, 16, 24, 32, 40];
