@@ -1,3 +1,4 @@
+import { maxBackgroundFringeStrength } from './image-pixels.mjs';
 import { readCustomFont } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validColor, rememberTextColor } from './text-model.mjs';
 import { letteringView } from './lettering-view.mjs';
@@ -461,7 +462,8 @@ async function start() {
     },
     saveBackgroundFringeStrength(id, value) {
       const work = tables.works.get(id);
-      requireValue(Number.isInteger(value) && value >= 0 && value <= 100, '背景色の取り方は0〜100で指定してください。');
+      requireValue(Number.isInteger(value) && value >= 0 && value <= maxBackgroundFringeStrength,
+        '背景色の取り方は0〜' + maxBackgroundFringeStrength + 'で指定してください。');
       if (value !== (work.backgroundFringeStrength ?? 0)) stage('works', { ...work, backgroundFringeStrength: value });
     },
     saveReviewBackground(id, background) {

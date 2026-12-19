@@ -1,3 +1,4 @@
+import { maxBackgroundFringeStrength } from './image-pixels.mjs';
 import { validCompositionScale } from './production.mjs';
 import { customFontId, formats, fontPath, checkFontBytes } from './custom-fonts.mjs';
 import { validateTextParts, validateTextPresets, validateRecentTextStyle, validateRecentTextColors } from './text-model.mjs';
@@ -34,7 +35,7 @@ export function validateManifest(data) {
   }
   validateRecentTextStyle(work.lastTextStyle);
   requireValue(!Object.hasOwn(work, 'backgroundFringeStrength') || (Number.isInteger(work.backgroundFringeStrength)
-    && work.backgroundFringeStrength >= 0 && work.backgroundFringeStrength <= 100), '背景色の取り方が不正です。');
+    && work.backgroundFringeStrength >= 0 && work.backgroundFringeStrength <= maxBackgroundFringeStrength), '背景色の取り方が不正です。');
   requireValue(!Object.hasOwn(work, 'applicationPlanned') || typeof work.applicationPlanned === 'boolean',
     '申請予定の設定が不正です。');
   requireValue(series.id === work.seriesId && work.type === series.type, '親シリーズの参照が一致しません。');

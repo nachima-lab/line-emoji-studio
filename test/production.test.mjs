@@ -433,35 +433,45 @@ test('背景色を強く取ると暗い輪郭のマゼンタ混色だけを戻�
     expected.set([...rgb, 255 * coverage], i * 4);
     input.set([...rgb.map((value, c) => value * coverage + magenta[c] * (1 - coverage)), 255], i * 4);
   }
+  // Simulate uneven spill on the lower/right border that is outside the old fit tolerance.
+  for (let i = 0; i < input.length; i += 4) {
+    const pixel = i / 4;
+    if (expected[i + 3] === 140 && (pixel % width > 12 || Math.floor(pixel / width) > 9)) {
+      input[i] += 29;
+      input[i + 2] -= 28;
+    }
+  }
   const standard = input.slice();
+  const previousMaximum = input.slice();
   const strong = input.slice();
+  foreground(previousMaximum, width, height, { backgroundColor: '#FF00FF', backgroundFringeStrength: 100 });
   foreground(standard, width, height, { backgroundColor: '#FF00FF' });
-  foreground(strong, width, height, { backgroundColor: '#FF00FF', backgroundFringeStrength: 100 });
+  foreground(strong, width, height, { backgroundColor: '#FF00FF', backgroundFringeStrength: 195 });
   let fringeCount = 0;
   for (let i = 0; i < input.length; i += 4) {
     const alpha = expected[i + 3];
+    assert.equal(strong[i + 3], standard[i + 3]);
     if (alpha === 0) assert.equal(strong[i + 3], 0);
     else if (alpha === 255) assert.deepEqual(strong.slice(i, i + 4), expected.slice(i, i + 4));
-    else if (standard[i + 3] !== strong[i + 3]) {
+    else {
       fringeCount++;
       assert.deepEqual([...strong.slice(i, i + 3)], brown);
-      assert.ok(Math.abs(strong[i + 3] - alpha) <= 1);
-    } else {
-      assert.fail('未補正の輪郭ピクセルが残りました: ' + i / 4);
+      assert.notDeepEqual(strong.slice(i, i + 3), standard.slice(i, i + 3));
     }
   }
   assert.ok(fringeCount > 0);
+  assert.notDeepEqual(previousMaximum, strong);
 });
 
 test('作品設定からレンダーへ強さを渡し、背景色未設定の作品には適用しない', async () => {
   const { renderSettings } = await import('../site/js/production.mjs');
   const { series, work } = fixture();
-  const saved = { ...work, backgroundColor: { name: 'マゼンタ', hex: '#FF00FF' }, backgroundFringeStrength: 75 };
+  const saved = { ...work, backgroundColor: { name: 'マゼンタ', hex: '#FF00FF' }, backgroundFringeStrength: 195 };
   assert.deepEqual(renderSettings(saved, defaultFrame), {
-    ...defaultFrame, backgroundColor: '#FF00FF', backgroundFringeStrength: 75
+    ...defaultFrame, backgroundColor: '#FF00FF', backgroundFringeStrength: 195
   });
-  assert.equal(renderSettings({ ...work, backgroundFringeStrength: 75 }, defaultFrame), defaultFrame);
+  assert.equal(renderSettings({ ...work, backgroundFringeStrength: 195 }, defaultFrame), defaultFrame);
   const backup = await exportBackup(JSZip, series, saved, []);
   const restored = await inspectBackup(JSZip, backup);
-  assert.equal(restored.work.backgroundFringeStrength, 75);
+  assert.equal(restored.work.backgroundFringeStrength, 195);
 });

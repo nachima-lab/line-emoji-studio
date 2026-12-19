@@ -1,4 +1,5 @@
 // Core pixel operations run in a Worker. Coordinates refer to source pixels.
+export const maxBackgroundFringeStrength = 200;
 function matchesBackground(hex, threshold) {
   if (!hex) return (data, p) => Math.min(data[p], data[p + 1], data[p + 2]) >= threshold;
   const [r, g, b] = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
@@ -58,21 +59,25 @@ function removeKeyFringe(data, width, height, hex, threshold) {
 
 // Recover a foreground color from a nearby inward sample. A candidate must
 // explain the edge pixel as a mixture of that sample and the key color.
-// Read from a fixed snapshot so the correction cannot propagate inward.
+// Read from a fixed snapshot and keep alpha intact so the correction cannot
+// propagate inward or change the contour.
 function unmixDarkFringe(data, width, height, hex, strength) {
   const source = new Uint8ClampedArray(data);
   const key = [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16));
   const amount = Math.min(100, strength) / 100;
-  const tolerance = 4 + 14 * amount;
+  const extra = Math.max(0, Math.min(1, (strength - 100) / (maxBackgroundFringeStrength - 100)));
+  const tolerance = 4 + 14 * amount + 30 * extra;
   const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const p = (y * width + x) * 4;
     if (!source[p + 3] || (source[p] === 255 && source[p + 1] === 255 && source[p + 2] === 255)) continue;
     let best;
     let bestError = tolerance;
     for (const [dx, dy] of directions) {
-      const outside = ((y - dy) * width + x - dx) * 4;
-      if (source[outside + 3] > 16) continue;
+      const ox = x - dx, oy = y - dy;
+      if (ox < 0 || ox >= width || oy < 0 || oy >= height) continue;
+      const outside = (oy * width + ox) * 4;
+      if (source[outside + 3] !== 0) continue;
       for (let distance = 1; distance <= 3; distance++) {
         const sx = x + dx * distance, sy = y + dy * distance;
         if (sx < 0 || sx >= width || sy < 0 || sy >= height) break;
@@ -93,13 +98,12 @@ function unmixDarkFringe(data, width, height, hex, strength) {
         }
         if (error < bestError) {
           bestError = error;
-          best = { inside, opacity };
+          best = inside;
         }
       }
     }
-    if (!best) continue;
-    for (let c = 0; c < 3; c++) data[p + c] += (source[best.inside + c] - source[p + c]) * amount;
-    data[p + 3] = source[p + 3] * (1 - amount * (1 - best.opacity));
+    if (best === undefined) continue;
+    for (let c = 0; c < 3; c++) data[p + c] += (source[best + c] - source[p + c]) * amount;
   }
 }
 
