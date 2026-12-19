@@ -22,7 +22,7 @@ export function layoutFor(count) {
   return { cols, rows };
 }
 
-export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = false, single = false) {
+export function batchFor(work, count = work.imageBatch?.count ?? 8, regroup = false, single = !regroup) {
   const completed = work.designs.filter(item => item.complete);
   const saved = work.imageBatch;
   if (!regroup && (saved?.sheets?.length || ((work.previousImageBatch || work.imageBatchHistory?.length) && Array.isArray(saved?.sheets)))) return saved;
@@ -80,15 +80,25 @@ export function replaceBatch(work, next) {
 export function remakeBatch(numbers) {
   const ordered = [...new Set(numbers)].sort();
   const layout = ordered.length <= 4 ? { cols: ordered.length, rows: 1 } : layoutFor(ordered.length);
-  return { count: 'all', numbers: ordered, ...layout, sheets: [{ numbers: ordered, ...layout }] };
+  return { count: 'all', remake: true, numbers: ordered, ...layout, sheets: [{ numbers: ordered, ...layout }] };
 }
 
 export function rememberBatch(work, batch) {
   const history = batchHistory(work);
   const key = batchKey(batch);
-  if (!batch.numbers.length || history.has(key)) return work;
+  if (!batch.numbers.length || history.get(key)?.remake) return work;
   history.set(key, batch);
   return { ...work, imageBatchHistory: [...history.values()], updatedAt: now() };
+}
+
+export function savedRemakeBatches(work) {
+  return [...batchHistory(work).values()].filter(batch => batch.remake).reverse();
+}
+
+export function ungroupedFixNumbers(work) {
+  const grouped = new Set(savedRemakeBatches(work).flatMap(batch => batch.numbers));
+  return work.designs.filter(item => item.imageId && item.imageReview === 'fix' && !grouped.has(item.number))
+    .map(item => item.number);
 }
 
 export function firstImportSheet(plan, pendingNumbers) {

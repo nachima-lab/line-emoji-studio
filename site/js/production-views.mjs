@@ -1,16 +1,16 @@
 import { letteringMark } from './model.mjs';
 import { referenceSettings } from './reference-views.mjs';
 import { recropTool } from './image-edit-tools.mjs';
-import { renderSettings, batchCounts, batchFor, pastBatches, batchKey, findSavedBatch, firstImportSheet, sheetCapacity, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
+import { renderSettings, batchCounts, batchFor, pastBatches, batchKey, findSavedBatch, firstImportSheet, sheetLabel, importFrame, imageCounts, imagePrompt, numberFromFile } from './production.mjs';
 import { routes } from './router.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select, copyText } from './ui.mjs';
 
-export function promptBox(text, label = '画像生成指示文') {
+export function promptBox(text, label = '画像生成指示文', copyLabel = '指示文をコピーする') {
   const field = el('textarea', { readonly: '', rows: '10', spellcheck: 'false' });
   field.value = text;
   const result = el('p', { role: 'status' });
   return card(heading(label), labeled('指示文の全文', field),
-    button('指示文をコピーする', async () => {
+    button(copyLabel, async () => {
       if (!await copyText(field.value, result)) { field.focus(); field.select(); }
     }), result);
 }
@@ -68,11 +68,10 @@ export function productionView(series, work, commands) {
         previous.sheets.length ? link(label + ' のシートを取り込む', routes.sheet(work, null, batchKey(previous))) : null);
     }));
     const pendingNumbers = new Set(latest.designs.filter(item => !item.imageId).map(item => item.number));
-    const hasPending = batch.numbers.some(number => pendingNumbers.has(number));
     sheetImport.replaceChildren(...(batch.sheets.length
-      ? [link(hasPending ? 'シート画像を分割して取り込む' : 'シート画像で差し替え取り込む', routes.sheet(work), primary)] : []));
+      ? [link('まとめて1枚で取り込む', routes.sheet(work), primary)] : []));
     current.textContent = batch.numbers.length ? '対象番号 — ' + batch.numbers.join('、')
-      : '設計が完成した未登録の番号がありません。手持ちの画像はバラ画像から追加・差し替えできます。';
+      : '設計が完成した未登録の番号がありません。手持ちの画像は「1個ずつ取り込む」から追加・差し替えできます。';
     prompt.replaceChildren(...batch.sheets.map((sheet, index) => {
       const pending = sheet.numbers.filter(number => pendingNumbers.has(number));
       const layout = layoutFields(sheet, (cols, rows) => {
@@ -83,7 +82,7 @@ export function productionView(series, work, commands) {
         } catch (failure) { message(error, failure); }
       });
       return card(heading(sheetLabel(sheet, index)), note(pending.length ? '未登録 — ' + pending.join('、') : '登録済み'), layout,
-        link('シート' + (index + 1) + (pending.length ? 'を取り込む' : 'で差し替える'), routes.sheet(work, index)),
+        batch.sheets.length > 1 ? link('シート' + (index + 1) + 'を取り込む', routes.sheet(work, index)) : null,
         sheet.cols * sheet.rows >= sheet.numbers.length ? promptBox(imagePrompt(series, latest, sheet.numbers, sheet))
           : note('全対象を配置するには ' + sheet.numbers.length + ' セル以上が必要です。'));
     }));
@@ -100,8 +99,8 @@ export function productionView(series, work, commands) {
     } catch (failure) { message(error, failure); }
   }
   const requested = () => countField.value === 'all' ? 'all' : Number(countField.value);
-  function regroup(single = false) {
-    const next = batchFor(commands.getWork(work.id), requested(), true, single);
+  function regroup() {
+    const next = batchFor(commands.getWork(work.id), requested(), true, true);
     update(() => commands.regroupBatch(work.id, next), next.numbers.length + '件を' + next.sheets.length + '枚のシートに編成しました。');
   }
   count.addEventListener('change', () => regroup());
@@ -110,16 +109,14 @@ export function productionView(series, work, commands) {
   const incomplete = work.designs.filter(item => !item.complete).map(item => item.number);
   return [title('画像制作'), note('設計 → 画像制作 → 画像確認 → 提出データ'),
     el('p', {}, '画像 ' + counts.registered + '/' + work.count + '・OK ' + counts.ok + '/' + work.count),
-    card(heading('今回作る画像'), note('設計が完成した未登録の番号を順に選び、通常は8セル単位で分けます。8〜16個ずつのシートが作りやすいです。'),
-      count, current, sheetImport, link('バラ画像を追加・差し替えする', routes.loose(work), 'button'),
-      note('1枚にまとめる場合の配置候補 — ' + Object.entries(sheetCapacity).map(([size, [cols, rows]]) => size + '個 ' + cols + '×' + rows).join('、')),
-      button('未登録の番号でバッチを組み直す', () => regroup()),
-      button('今回の対象を1枚にまとめる', () => regroup(true)), history, result, error,
+    card(heading('今回作る画像'), count, current,
+      actions(sheetImport, link('1個ずつ取り込む', routes.loose(work), 'button')),
+      button('未登録の番号でバッチを組み直す', regroup), history, result, error,
       incomplete.length ? note('設計が未完成の番号 — ' + incomplete.join('、')) : null),
+    prompt,
     counts.registered || work.imageBatch || work.imageBatchHistory?.length
       ? el('details', {}, el('summary', {}, '参照画像'), referenceSettings('works', work, commands, series))
       : referenceSettings('works', work, commands, series),
-    prompt,
     actions(link('登録画像を調整・確認する', routes.review(work)), link('作品セットに戻る', routes.work(work)))];
 }
 
@@ -138,7 +135,7 @@ function importActions(work, result) {
     link('画像制作に戻る', routes.production(work)));
 }
 
-export function sheetView(work, commands, runtime, index = null, historyKey = null) {
+export function sheetView(work, commands, runtime, index = null, historyKey = null, { onRegistered, onCancel } = {}) {
   let plan = historyKey === null ? batchFor(work) : findSavedBatch(work, historyKey);
   if (!plan) return [title('シート画像を取り込む'), note('このバッチが見つかりません。画像制作画面で対象を確認してください。'),
     importActions(work)];
@@ -153,7 +150,8 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
   const box = errorBox();
   const preview = el('div', { class: 'image-grid' });
   const confirmArea = el('div');
-  const next = el('div', {}, importActions(work));
+  const cancel = onCancel ? button('取り込みをキャンセル', onCancel) : null;
+  const next = el('div', {}, onCancel ? null : importActions(work));
   let generation = 0;
   let registering = false;
   let selectedFile;
@@ -232,9 +230,11 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
           registering = true;
           event.currentTarget.disabled = true;
           field.disabled = true;
+          if (cancel) cancel.disabled = true;
           for (const control of layout.querySelectorAll('input')) control.disabled = true;
           try {
             await commands.registerImages(work.id, [{ ...source, width: split.width, height: split.height }], assignments, 'sheet', historyKey === null ? plan : undefined);
+            if (onRegistered) { onRegistered(assignments.map(row => row.number)); return; }
             confirmArea.replaceChildren();
             result.textContent = assignments.length + '件を登録しました。' + (warned().length ? '警告 — ' + warned().join('、') : '');
             const following = plan.sheets.findIndex((sheet, i) => i > selected && (replacing || pending(sheet).length));
@@ -246,6 +246,7 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
             const control = confirmArea.querySelector('button');
             if (control) control.disabled = false;
             field.disabled = false;
+            if (cancel) cancel.disabled = false;
             for (const input of layout.querySelectorAll('input')) input.disabled = false;
           }
         }, 'primary'));
@@ -256,11 +257,12 @@ export function sheetView(work, commands, runtime, index = null, historyKey = nu
     }
   }
   field.addEventListener('change', () => { selectedFile = field.files[0]; void inspect(); });
-  return [title(replacing ? 'シート画像で差し替え取り込む' : 'シート画像を分割して取り込む'),
+  return [onCancel ? heading('生成したシートを取り込む')
+    : title(replacing ? 'シート画像で差し替え取り込む' : 'シート画像を分割して取り込む'),
     card(batch.numbers.length ? heading(sheetLabel(batch, selected)) : null, note('生成指示と同じ配置で左上から番号順に分けます。絵の間の余白を探し、見つからない境界は等分します。'),
       note('割り当てる番号 — ' + (batch.numbers.join('、') || '対象なし')), layout, labeled('シート画像を選ぶ', field),
       button('分割プレビューを確認する', inspect), result, box),
-    preview, confirmArea, next];
+    preview, confirmArea, cancel, next];
 }
 
 export function looseView(work, commands, runtime, fromLettering = false) {
@@ -353,7 +355,7 @@ export function looseView(work, commands, runtime, fromLettering = false) {
       (entries.length !== assignments.length ? '読み込めなかったファイルは登録されません。' : '');
     refresh();
   }
-  return [title('バラ画像を追加・差し替え'), card(
+  return [title('1個ずつ取り込む'), card(
     note('001.png、01.png、1.png のような名前は番号を自動で割り当てます。別の名前は登録前に番号を選べます。'),
     note('未登録の番号には追加します。登録済みの番号を選ぶと、元の画像を差し替えて確認状態を未確認に戻します。'),
     labeled('文字入れ済み画像の配置を維持する（提出サイズまたは4倍）', keep),

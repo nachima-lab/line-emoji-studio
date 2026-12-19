@@ -74,7 +74,7 @@ test('最終チェックの阻止、スタンプのZIPと実測、ワンタッ�
   await expect(saveZIP(page)).toBeDisabled();
   await page.goto(workUrl);
   await page.getByRole('link', { name: '画像制作・画像を取り込む' }).click();
-  await page.getByRole('link', { name: 'バラ画像を追加・差し替えする' }).click();
+  await page.getByRole('link', { name: '1個ずつ取り込む' }).click();
   const inputs = Array.from({ length: 8 }, (_, i) => file(String(i + 1).padStart(3, '0') + (i === 1 ? '_edge_touch' : '') + '.png',
     testPng({ width: 96 + i * 21, height: 96 })));
   await page.getByLabel('バラ画像を選ぶ（複数可）').setInputFiles(inputs);

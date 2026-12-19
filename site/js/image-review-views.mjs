@@ -9,10 +9,11 @@ import { letteringMark, specs } from './model.mjs';
 import { clampScale, imageGesture, movePosition } from './image-gesture.mjs';
 import { recropTool, eraserTool } from './image-edit-tools.mjs';
 import { consultationBox, revisionPrompt } from './consultation.mjs';
-import { batchKey, remakeBatch, renderSettings, canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
+import { savedRemakeBatches, ungroupedFixNumbers, batchKey, remakeBatch, renderSettings, canSelectForOK, canBatchApprove, destinations, canPlaceImage, placementPatch, defaultFrame, imageCounts, imagePrompt, reviewLabels, settingsFor, initialPosition, automaticShrink, canShrinkImage, hasOutputEdge, validCompositionScale, reviseFrame, reviewImage } from './production.mjs';
 import { cropWithin, moveCropEdge, placement } from './image-pixels.mjs';
 import { routes } from './router.mjs';
-import { promptBox } from './production-views.mjs';
+import { promptBox, sheetView } from './production-views.mjs';
+import { imageProcessor } from './image-client.mjs';
 import { el, link, title, heading, note, card, actions, button, labeled, errorBox, message, primary, select } from './ui.mjs';
 
 function judgment(result, duplicate = [], quiet = false) {
@@ -600,6 +601,11 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   });
   const onlyFix = el('input', { type: 'checkbox', onchange: () => draw() });
   const remake = el('div');
+  const savedRemakes = el('details', {}, el('summary', {}, '作り直しのまとまり'));
+  const remakeLinks = actions();
+  savedRemakes.append(remakeLinks);
+  const sheetDialog = el('dialog', { class: 'image-tool', 'aria-label': '生成したシートを取り込む' });
+  sheetDialog.addEventListener('cancel', event => event.preventDefault());
   const records = new Map();
   const selected = new Set();
   let selecting = false;
@@ -650,7 +656,7 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       return card(el('h2', {}, number + letteringMark(item) + (item.phrase ? '　' + item.phrase : '')),
         el('p', { class: quiet ? 'image-success' : 'muted' },
           item.imageId ? '確認状態 — ' + (reviewLabels[item.imageReview] ?? '未確認') : '画像未登録' + (item.complete ? '' : '・設計未完成')),
-        selecting && canSelectForOK(item) ? labeled(number + ' を選ぶ', input) : null,
+        selecting && (canSelectForOK(item) || item.imageId && item.imageReview === 'fix') ? labeled(number + ' を選ぶ', input) : null,
         state?.url ? el('img', { class: 'image-checker review-output', alt: number + ' の提出画像', src: state.url,
           width: assessed.width, height: assessed.height }) : null,
         item.imageId && warnings ? el('details', !quiet && (broken || assessed?.blank || assessed?.edge || assessed?.boundary) ? { open: '' } : {},
@@ -676,31 +682,34 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
             new Date(entry.at).toLocaleString('ja-JP') + ' — ' + (reviewLabels[entry.from] ?? entry.from) + ' → ' + reviewLabels[entry.to] + '・' + entry.reason)))) : null);
     }));
     drawSelection();
+    drawRemakeHistory();
   }
 
   function drawSelection() {
     selectionPanel.replaceChildren();
     if (!selecting) return;
     const pending = workNow().designs.filter(canSelectForOK).map(item => item.number);
-    for (const number of selected) if (!pending.includes(number)) selected.delete(number);
+    const fixes = workNow().designs.filter(item => item.imageId && item.imageReview === 'fix').map(item => item.number);
+    for (const number of selected) if (!pending.includes(number) && !fixes.includes(number)) selected.delete(number);
     const marked = [...selected];
-    const enabled = marked.length > 0;
     const approvable = marked.filter(number => pending.includes(number));
+    const enabled = approvable.length > 0;
     const canOK = canBatchApprove(approvable.map(number => records.get(number)?.output?.result));
     const inside = button('選んだ画像を少し内側に収める', async () => {
       try {
-        commands.changeFrames(work.id, marked, item => ({ scale: Math.max(.2, rounded(settingsFor(item).scale * .9)),
+        commands.changeFrames(work.id, approvable, item => ({ scale: Math.max(.2, rounded(settingsFor(item).scale * .9)),
           manualPosition: !canPlaceImage(item), x: Math.round(settingsFor(item).x * .8), y: Math.round(settingsFor(item).y * .8) }));
-        result.textContent = marked.length + '件を内側に収め、未確認に戻しました。';
-        await scan(marked, true);
+        result.textContent = approvable.length + '件を内側に収め、未確認に戻しました。';
+        await scan(approvable, true);
       } catch (error) { message(box, error); }
     });
     const ok = button('選んだ画像をOKにする', () => stateChange(approvable, 'ok'));
-    const fix = button('選んだ画像を要修正にする', () => stateChange(marked, 'fix'));
+    const fix = button('選んだ画像を要修正にする', () => stateChange(approvable, 'fix'));
     const prompt = button('選んだ画像の作り直し指示を作る', () => makePrompt(marked));
     inside.disabled = !enabled || running;
     ok.disabled = running || !canOK;
-    fix.disabled = prompt.disabled = !enabled;
+    fix.disabled = !enabled;
+    prompt.disabled = !marked.length;
     selectionPanel.append(card(heading('選ぶ'), note(marked.length + '件を選択中。番号のチェック欄でも選べます。'),
       actions(button(pending.length > 0 && pending.every(number => selected.has(number)) ? '全部解除' : '全部選択', () => {
         const all = pending.length > 0 && pending.every(number => selected.has(number));
@@ -723,22 +732,79 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
       destinationField,
       heading('直す'), note(enabled ? '選んだ画像だけに適用します。空白・未判定の画像が含まれる場合は一括OKにできません。'
         : '一括操作を使うには画像を1件以上選んでください。'), actions(inside, ok, fix),
-      heading('指示を作る'), note('選んだ番号の設計と判定結果を画像生成用の文章にまとめます。'), prompt));
+      heading('指示を作る'), note('選んだ番号だけを独立した作り直しのまとまりにします。'), prompt));
+  }
+
+  function drawRemakeHistory() {
+    const batches = savedRemakeBatches(workNow());
+    savedRemakes.hidden = !batches.length;
+    remakeLinks.replaceChildren(...batches.map(batch => button(batch.numbers.join('・'), () => showRemake(batch))));
+  }
+
+  function openRemakeSheet(batch) {
+    const processor = imageProcessor();
+    const urls = new Set();
+    const clearUrls = () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+    const close = () => {
+      processor.cancel();
+      clearUrls();
+      sheetDialog.close();
+      sheetDialog.replaceChildren();
+    };
+    const sheetRuntime = { ...processor, clearUrls,
+      url(blob) { const url = URL.createObjectURL(blob); urls.add(url); return url; },
+      release(url) { URL.revokeObjectURL(url); urls.delete(url); } };
+    sheetDialog.replaceChildren(...sheetView(workNow(), commands, sheetRuntime, null, batchKey(batch), {
+      onCancel: close,
+      onRegistered(numbers) {
+        close();
+        onlyFix.checked = false;
+        for (const number of numbers) {
+          const prior = records.get(number);
+          if (prior?.url) runtime.release(prior.url);
+          records.delete(number);
+          selected.delete(number);
+        }
+        result.textContent = numbers.join('・') + ' を差し替え、未確認に戻しました。';
+        draw();
+        void scan(numbers);
+      }
+    }));
+    sheetDialog.showModal();
   }
 
   function makePrompt(numbers) {
-    if (!numbers.length) { message(box, new Error('作り直す番号がありません。要修正にするか番号を選んでください。')); return; }
+    if (!numbers.length) {
+      if (!savedRemakes.hidden) {
+        savedRemakes.open = true;
+        savedRemakes.scrollIntoView({ block: 'nearest' });
+        result.textContent = '新しい要修正の番号はありません。保存したまとまりを選べます。';
+      } else message(box, new Error('作り直す番号がありません。要修正にするか番号を選んでください。'));
+      return;
+    }
+    const batch = remakeBatch(numbers);
+    try { commands.rememberRemakeBatch(work.id, batch); }
+    catch (error) { message(box, error); return; }
+    drawRemakeHistory();
+    showRemake(batch);
+    result.textContent = batch.numbers.length + '件の作り直し指示を表示しました。';
+  }
+
+  function showRemake(batch) {
     const observed = workNow();
     const withResults = { ...observed, designs: observed.designs.map(item =>
       ({ ...item, imageProduction: { ...item.imageProduction,
         result: records.get(item.number)?.output?.result ?? item.imageProduction?.result } })) };
-    const batch = remakeBatch(numbers);
-    try { commands.rememberRemakeBatch(work.id, batch); }
-    catch (error) { message(box, error); return; }
     remake.replaceChildren(promptBox(imagePrompt(series, withResults, batch.numbers, batch, true),
-      '作り直し指示 — ' + batch.numbers.join('、')),
-      link('このシートを差し替え取り込む', routes.sheet(work, null, batchKey(batch)), primary));
-    result.textContent = numbers.length + '件の作り直し指示を表示しました。';
+      '作り直し指示 — ' + batch.numbers.join('、'), '作り直し指示をコピー'),
+      button('生成したシートを取り込む', () => {
+        if (running) { message(box, new Error('画像の判定が終わってから取り込んでください。')); return; }
+        openRemakeSheet(batch);
+      }, 'primary'));
+    remake.scrollIntoView({ block: 'nearest' });
   }
 
   async function scan(numbers, persist = false) {
@@ -944,11 +1010,11 @@ export function reviewView(series, work, commands, runtime, simulation = false) 
   return [title('画像確認と完成イメージ'), counts, reviewCounts, link(letteringLabel, routes.lettering(work), 'button'), note(letteringHint),
     registered.length ? card(note('番号順に提出画像を並べています。各番号の判定を見て、調整や確認を進めます。'),
       actions(enlarge, shrink, toggle,
-        button('要修正の画像の作り直し指示を作る', () => makePrompt(workNow().designs.filter(item => item.imageReview === 'fix').map(item => item.number)))),
+        button('要修正の画像の作り直し指示を作る', () => makePrompt(ungroupedFixNumbers(workNow())))),
       button('画像のチェックをやり直す', () => scan(registered, true)),
       note('チェックに失敗したときや、表示が古いときに押してください。'),
       background, labeled('要修正のみ表示', onlyFix), progress, result, box) : card(note('画像は未登録です。画像制作からシートやバラ画像を登録してください。'),
       link('画像制作を開く', routes.production(work), primary)),
-    selectionPanel, remake, images, batchDialog,
+    selectionPanel, savedRemakes, remake, images, batchDialog, sheetDialog,
     actions(link('画像制作に戻る', routes.production(work)), link('作品セットに戻る', routes.work(work)))];
 }

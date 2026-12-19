@@ -388,3 +388,32 @@ test('マゼンタと白の境目は無彩色の半透明にし、白と離れ�
     255, 255, 255, 242, 255, 255, 255, 255, 255, 140, 255, 255
   ]);
 });
+
+test('作り直し済みの要修正を後続のまとまりへ合算せず、各履歴を再度選べる', async () => {
+  const { batchKey, findSavedBatch, remakeBatch, rememberBatch, savedRemakeBatches, ungroupedFixNumbers } = await import('../site/js/production.mjs');
+  const series = createSeries('sticker', { name: 'シリーズ' });
+  let work = createWork(series, { name: '作品', count: 32 });
+  const markFix = numbers => {
+    work = { ...work, designs: work.designs.map(item => numbers.includes(item.number)
+      ? { ...item, imageId: 'image-' + item.number, imageReview: 'fix' } : item) };
+  };
+  markFix(['010', '030']);
+  const first = remakeBatch(ungroupedFixNumbers(work));
+  work = rememberBatch(work, first);
+  markFix(['001', '002']);
+  const second = remakeBatch(ungroupedFixNumbers(work));
+  assert.deepEqual(second.numbers, ['001', '002']);
+  work = rememberBatch(work, second);
+  assert.deepEqual(ungroupedFixNumbers(work), []);
+  assert.deepEqual(savedRemakeBatches(work), [second, first]);
+  assert.equal(findSavedBatch(work, batchKey(first)), first);
+  assert.equal(findSavedBatch(work, batchKey(second)), second);
+});
+
+test('既定の生成編成は全対象を1枚にまとめ、保存済みの複数シート編成を保持する', () => {
+  const { work } = fixture();
+  assert.equal(batchFor(work, 16).sheets.length, 1);
+  const legacy = batchFor(work, 16, true, false);
+  assert.equal(legacy.sheets.length, 2);
+  assert.equal(batchFor({ ...work, imageBatch: legacy }), legacy);
+});

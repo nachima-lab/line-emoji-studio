@@ -59,7 +59,7 @@ async function production(page) {
 }
 async function loose(page) {
   await production(page);
-  await main(page).getByRole('link', { name: 'バラ画像を追加・差し替えする' }).click();
+  await main(page).getByRole('link', { name: '1個ずつ取り込む' }).click();
 }
 const numberCard = (page, number) => main(page).locator('.review-grid > .card').filter({ has: page.getByRole('heading', { name: new RegExp('^' + number) }) });
 
@@ -99,7 +99,7 @@ imageTest('バッチと生成指示、誤った分割、透明セル警告、画
   await rows.fill('4');
   await rows.blur();
   await expect(prompt).toHaveValue(/2列×4行/);
-  await page.getByRole('link', { name: 'シート画像を分割して取り込む' }).click();
+  await page.getByRole('link', { name: 'まとめて1枚で取り込む' }).click();
   await expect(columns).toHaveValue('2');
   await expect(rows).toHaveValue('4');
   const sheet = page.getByLabel('シート画像を選ぶ');
@@ -283,7 +283,7 @@ imageTest('新しい作品の相談から40件を作成し、シートを1枚ず
   await page.getByLabel('今回作る個数').selectOption('all');
   await expect(page.getByLabel('指示文の全文')).toHaveCount(5);
   await expect(page.getByRole('heading', { name: 'シート5（033〜040）' })).toBeVisible();
-  await page.getByRole('link', { name: 'シート1を取り込む', exact: true }).click();
+  await page.getByRole('link', { name: 'まとめて1枚で取り込む', exact: true }).click();
   await page.getByLabel('シート画像を選ぶ').setInputFiles(file('sheet.png', testPng({ cols: 4, rows: 2 })));
   await page.getByRole('button', { name: 'この配置で画像を登録する' }).click();
   await expect(page.getByText(/未登録の対象 — 009、010/)).toBeVisible();
